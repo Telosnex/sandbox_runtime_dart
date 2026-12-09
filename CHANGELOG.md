@@ -1,3 +1,10 @@
+## 1.0.1
+
+- Child exits are watched by one helper isolate that waits on every
+  child's exit descriptor, not by a 10 ms timer per child. With 64 running
+  children, the spawning isolate used ~10 ms of CPU instead of ~250 ms
+  over 3 s, and an exit is reported in ~1 ms instead of up to 10 ms.
+
 ## 1.0.0
 
 Based on Anthropic Sandbox Runtime v0.0.83 (`0bbebed`). From this release, the

@@ -10,6 +10,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io' as io;
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
@@ -706,6 +707,14 @@ class _ExitWatcher {
     d.setUint32(12, 0x80000000 | 0x04000000, Endian.host); // EXIT|EXITSTATUS
   }
 
+  /// A descriptor that becomes readable when the child exits, or -1.
+  int get pollFd {
+    if (_done != null) return -1;
+    if (io.Platform.isMacOS) return _fd;
+    if (_statusFd >= 0) return _statusFd;
+    return _fd;
+  }
+
   /// Wait up to [timeoutMs] (-1: forever) for the child to exit.
   _Exit wait(int timeoutMs) {
     final done = _done;
@@ -1272,18 +1281,245 @@ ChildProcess _spawn(
   }
   Timer.run(() => child.emit('spawn'));
   final watcher = _ExitWatcher(native, launched);
-  Timer.periodic(const Duration(milliseconds: 10), (timer) {
-    final exit = watcher.wait(0);
-    if (!exit.exited) return;
-    timer.cancel();
+  void exited(_Exit exit) {
     final raw = exit.status;
     if (raw == null) {
       child.emit('error', _spawnError('spawn', 'ECHILD', command, args));
     }
     final (code, signal) = raw == null ? (null, null) : _decodeStatus(raw);
     child._exited(code, signal, streams);
-  });
+  }
+
+  // TELOSNEX DEVIATION: wait for exit on a shared helper isolate, not with a
+  // 10 ms timer per child. A timer per child costs a syscall per child every
+  // 10 ms on the caller's isolate, which is the UI isolate of an app.
+  _ExitReactor.instance.watch(watcher, exited);
   return child;
+}
+
+/// Reports child exits to the spawning isolate.
+///
+/// A helper isolate blocks in `poll` on each child's exit descriptor: the
+/// kqueue on macOS, the pidfd or helper status pipe on Linux. When one is
+/// ready, the spawning isolate reads the status with [_ExitWatcher.wait].
+/// A child without such a descriptor, or any child after the helper fails,
+/// is checked with a timer every 10 ms.
+///
+/// The helper runs only while a child is running: an isolate blocked in
+/// native code keeps the Dart VM from exiting. While a child runs, the
+/// spawning isolate stays alive, as a running child keeps Node alive.
+final class _ExitReactor {
+  _ExitReactor._();
+
+  static final instance = _ExitReactor._();
+
+  final _pending = <int, _PendingExit>{};
+  _ExitHelper? _helper;
+
+  void watch(_ExitWatcher watcher, void Function(_Exit) exited) {
+    final fd = watcher.pollFd;
+    if (fd < 0) {
+      _poll(watcher, exited);
+      return;
+    }
+    final helper = _helper ??= _ExitHelper.start(_onReady, _onHelperFailed);
+    if (helper == null) {
+      _poll(watcher, exited);
+      return;
+    }
+    _pending[fd] = _PendingExit(watcher, exited);
+    helper.add(fd);
+  }
+
+  void _onReady(int fd) {
+    final pending = _pending.remove(fd);
+    if (pending == null) return;
+    final exit = pending.watcher.wait(0);
+    if (exit.exited) {
+      pending.exited(exit);
+    } else {
+      // Ready without an exit status: check again with a timer.
+      _poll(pending.watcher, pending.exited);
+    }
+    if (_pending.isEmpty) _stop();
+  }
+
+  void _onHelperFailed() {
+    final pending = List.of(_pending.values);
+    _pending.clear();
+    _stop();
+    for (final entry in pending) {
+      _poll(entry.watcher, entry.exited);
+    }
+  }
+
+  void _stop() {
+    _helper?.stop();
+    _helper = null;
+  }
+
+  static void _poll(_ExitWatcher watcher, void Function(_Exit) exited) {
+    Timer.periodic(const Duration(milliseconds: 10), (timer) {
+      final exit = watcher.wait(0);
+      if (!exit.exited) return;
+      timer.cancel();
+      exited(exit);
+    });
+  }
+}
+
+final class _PendingExit {
+  _PendingExit(this.watcher, this.exited);
+
+  final _ExitWatcher watcher;
+  final void Function(_Exit) exited;
+}
+
+/// The spawning isolate's handle to the helper isolate of [_ExitReactor].
+///
+/// Descriptors go to the helper as 4-byte writes to a pipe, which wake its
+/// `poll`; -1 stops it. A write of at most PIPE_BUF bytes is atomic. The
+/// helper sends back each descriptor that becomes ready, then forgets it, so
+/// the spawning isolate can close it.
+final class _ExitHelper {
+  _ExitHelper._(this._port, this._wakeWrite);
+
+  final RawReceivePort _port;
+  final int _wakeWrite;
+  var _stopped = false;
+
+  static _ExitHelper? start(
+    void Function(int fd) onReady,
+    void Function() onFailed,
+  ) {
+    final n = _native!;
+    final ends = calloc<Int32>(2);
+    try {
+      if (n.pipe(ends) != 0) return null;
+      final wakeRead = ends[0];
+      final wakeWrite = ends[1];
+      late final _ExitHelper helper;
+      final port = RawReceivePort((Object? message) {
+        if (helper._stopped) return;
+        if (message is int) {
+          onReady(message);
+        } else {
+          // An error list, or null when the helper isolate exits.
+          helper.stop();
+          onFailed();
+        }
+      }, 'sandbox_runtime child exit');
+      helper = _ExitHelper._(port, wakeWrite);
+      Isolate.spawn(
+        _exitHelperMain,
+        _ExitHelperStart(port.sendPort, wakeRead),
+        onError: port.sendPort,
+        onExit: port.sendPort,
+        debugName: 'sandbox_runtime child exit',
+        errorsAreFatal: true,
+      ).then<void>(
+        (_) {},
+        onError: (Object _) {
+          if (helper._stopped) return;
+          helper.stop();
+          onFailed();
+        },
+      );
+      return helper;
+    } finally {
+      calloc.free(ends);
+    }
+  }
+
+  void add(int fd) => _send(fd);
+
+  void stop() {
+    if (_stopped) return;
+    _stopped = true;
+    _send(-1);
+    _native!.close(_wakeWrite);
+    _port.close();
+  }
+
+  void _send(int value) {
+    final n = _native!;
+    final buf = calloc<Uint8>(4);
+    try {
+      ByteData.sublistView(buf.asTypedList(4)).setInt32(0, value, Endian.host);
+      int wrote;
+      do {
+        wrote = n.write(_wakeWrite, buf, 4);
+      } while (wrote < 0 && codeForErrno(n.errno) == 'EINTR');
+    } finally {
+      calloc.free(buf);
+    }
+  }
+}
+
+final class _ExitHelperStart {
+  const _ExitHelperStart(this.port, this.wakeRead);
+
+  final SendPort port;
+  final int wakeRead;
+}
+
+/// How long the helper blocks in one `poll`. The helper returns to Dart
+/// between calls, so it can be killed when the VM shuts down.
+const _kExitHelperPollMs = 500;
+
+void _exitHelperMain(_ExitHelperStart start) {
+  final n = _native!;
+  final wakeRead = start.wakeRead;
+  final fds = <int>[];
+  final buf = calloc<Uint8>(256);
+  var capacity = 16;
+  var pfd = calloc<Int32>(2 * capacity);
+  try {
+    while (true) {
+      final count = fds.length + 1;
+      if (count > capacity) {
+        calloc.free(pfd);
+        while (capacity < count) {
+          capacity *= 2;
+        }
+        pfd = calloc<Int32>(2 * capacity);
+      }
+      // struct pollfd: int fd; short events; short revents.
+      pfd[0] = wakeRead;
+      pfd[1] = _pollIn;
+      for (var i = 0; i < fds.length; i++) {
+        pfd[2 * i + 2] = fds[i];
+        pfd[2 * i + 3] = _pollIn;
+      }
+      final ready = n.poll(pfd, count, _kExitHelperPollMs);
+      if (ready < 0) {
+        if (codeForErrno(n.errno) == 'EINTR') continue;
+        throw StateError('poll failed: errno ${n.errno}');
+      }
+      if (ready == 0) continue;
+      for (var i = fds.length - 1; i >= 0; i--) {
+        if ((pfd[2 * i + 3] >> 16) & 0xffff == 0) continue;
+        start.port.send(fds.removeAt(i));
+      }
+      if ((pfd[1] >> 16) & 0xffff == 0) continue;
+      final got = n.read(wakeRead, buf, 256);
+      if (got < 0 && codeForErrno(n.errno) == 'EINTR') continue;
+      // 0: the spawning isolate closed the pipe.
+      if (got <= 0) return;
+      // The wake pipe carries only 4-byte writes, and a pipe read returns
+      // whole writes when the buffer holds whole writes.
+      final values = ByteData.sublistView(buf.asTypedList(got));
+      for (var offset = 0; offset + 4 <= got; offset += 4) {
+        final fd = values.getInt32(offset, Endian.host);
+        if (fd < 0) return;
+        fds.add(fd);
+      }
+    }
+  } finally {
+    n.close(wakeRead);
+    calloc.free(buf);
+    calloc.free(pfd);
+  }
 }
 
 void _spawnDartIo(

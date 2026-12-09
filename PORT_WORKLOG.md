@@ -110,6 +110,16 @@ Each one is marked `TELOSNEX DEVIATION` in the code and has a test in
   Node-shaped shim callers are unchanged. Telosnex may propose the public
   launch contract upstream.
 
+- `child_process.dart` exit watch: Node learns of a child's exit from its
+  event loop. The port checked each child with its own 10 ms timer, which
+  costs a system call per child every 10 ms on the spawning isolate, and
+  adds up to 10 ms to each exit. One helper isolate now waits in `poll` on
+  every running child's exit descriptor (the kqueue on macOS, the pidfd or
+  `srt-spawn` status pipe on Linux) and tells the spawning isolate which
+  child is ready. The helper stops when no child runs. A child without such
+  a descriptor, or any child after the helper fails, uses the 10 ms timer.
+  Exit status, events and their order are unchanged.
+
 - `SandboxManager.wrapWithSandbox` / `wrapWithSandboxArgv`: on macOS and
   Linux, `PartialSandboxRuntimeConfig.omitDefaultWritablePaths` removes the
   default writes to `/tmp/claude`, `/private/tmp/claude`, `~/.npm/_logs`, and
