@@ -1251,15 +1251,25 @@ ChildProcess _spawn(
     final controller = StreamController<List<int>>.broadcast();
     final done = Completer<void>();
     streams.add(done.future);
-    io.File('/dev/fd/$fd').openRead().listen(
-      controller.add,
-      onError: controller.addError,
-      onDone: () {
-        native.close(fd);
-        controller.close();
-        done.complete();
-      },
-    );
+    // TELOSNEX DEVIATION: read the pipe on the shared helper isolate, not
+    // with File('/dev/fd/N').openRead(). openRead does blocking reads on the
+    // dart:io thread pool, which DNS lookups and file I/O also use. Each
+    // running child held one pool thread per output pipe until it wrote or
+    // exited, so enough children starved the pool and stalled the app.
+    _ExitReactor.instance.read(fd, controller.add, (errno) {
+      native.close(fd);
+      if (errno != null) {
+        controller.addError(
+          io.FileSystemException(
+            'read failed',
+            '/dev/fd/$fd',
+            io.OSError('', errno),
+          ),
+        );
+      }
+      controller.close();
+      done.complete();
+    });
     return controller.stream;
   }
 
@@ -1297,7 +1307,7 @@ ChildProcess _spawn(
   return child;
 }
 
-/// Reports child exits to the spawning isolate.
+/// Reports child exits and child output to the spawning isolate.
 ///
 /// A helper isolate blocks in `poll` on each child's exit descriptor: the
 /// kqueue on macOS, the pidfd or helper status pipe on Linux. When one is
@@ -1305,16 +1315,26 @@ ChildProcess _spawn(
 /// A child without such a descriptor, or any child after the helper fails,
 /// is checked with a timer every 10 ms.
 ///
-/// The helper runs only while a child is running: an isolate blocked in
-/// native code keeps the Dart VM from exiting. While a child runs, the
-/// spawning isolate stays alive, as a running child keeps Node alive.
+/// The same helper polls each child's stdout and stderr pipe, reads it when
+/// it is readable, and sends the bytes to the spawning isolate. After the
+/// helper fails, a 10 ms timer on the spawning isolate polls the pipes.
+/// No dart:io thread pool thread waits on a child.
+///
+/// The helper runs only while a child or one of its pipes is open: an
+/// isolate blocked in native code keeps the Dart VM from exiting. While a
+/// child runs, the spawning isolate stays alive, as a running child keeps
+/// Node alive.
 final class _ExitReactor {
   _ExitReactor._();
 
   static final instance = _ExitReactor._();
 
   final _pending = <int, _PendingExit>{};
+  final _readers = <int, _PendingRead>{};
   _ExitHelper? _helper;
+
+  _ExitHelper? _startHelper() =>
+      _helper ??= _ExitHelper.start(_onReady, _onData, _onEnd, _onHelperFailed);
 
   void watch(_ExitWatcher watcher, void Function(_Exit) exited) {
     final fd = watcher.pollFd;
@@ -1322,13 +1342,44 @@ final class _ExitReactor {
       _poll(watcher, exited);
       return;
     }
-    final helper = _helper ??= _ExitHelper.start(_onReady, _onHelperFailed);
+    final helper = _startHelper();
     if (helper == null) {
       _poll(watcher, exited);
       return;
     }
     _pending[fd] = _PendingExit(watcher, exited);
     helper.add(fd);
+  }
+
+  /// Reads [fd] until end of file. [data] gets each chunk; [done] gets null
+  /// at end of file, or the errno of a failed read. The caller closes [fd]
+  /// in [done].
+  void read(
+    int fd,
+    void Function(Uint8List) data,
+    void Function(int? errno) done,
+  ) {
+    final reader = _PendingRead(data, done);
+    final helper = _startHelper();
+    if (helper == null) {
+      _pollRead(fd, reader);
+      return;
+    }
+    _readers[fd] = reader;
+    helper.addReader(fd);
+  }
+
+  void _onData(int fd, Uint8List bytes) => _readers[fd]?.data(bytes);
+
+  void _onEnd(int fd, int? errno) {
+    final reader = _readers.remove(fd);
+    if (reader == null) return;
+    reader.done(errno);
+    _stopIfIdle();
+  }
+
+  void _stopIfIdle() {
+    if (_pending.isEmpty && _readers.isEmpty) _stop();
   }
 
   void _onReady(int fd) {
@@ -1341,16 +1392,19 @@ final class _ExitReactor {
       // Ready without an exit status: check again with a timer.
       _poll(pending.watcher, pending.exited);
     }
-    if (_pending.isEmpty) _stop();
+    _stopIfIdle();
   }
 
   void _onHelperFailed() {
     final pending = List.of(_pending.values);
+    final readers = Map.of(_readers);
     _pending.clear();
+    _readers.clear();
     _stop();
     for (final entry in pending) {
       _poll(entry.watcher, entry.exited);
     }
+    readers.forEach(_pollRead);
   }
 
   void _stop() {
@@ -1366,6 +1420,62 @@ final class _ExitReactor {
       exited(exit);
     });
   }
+
+  /// Fallback reader: polls [fd] every 10 ms on the spawning isolate and
+  /// reads only when it is readable, so no read blocks.
+  static void _pollRead(int fd, _PendingRead reader) {
+    final n = _native!;
+    final buf = calloc<Uint8>(_kReadChunk);
+    final pfd = calloc<Int32>(2);
+    void finish(int? errno) {
+      calloc.free(buf);
+      calloc.free(pfd);
+      reader.done(errno);
+    }
+
+    Timer.periodic(const Duration(milliseconds: 10), (timer) {
+      while (true) {
+        final result = _readIfReady(n, fd, pfd, buf);
+        if (result == null) return;
+        if (result is Uint8List) {
+          reader.data(result);
+          continue;
+        }
+        timer.cancel();
+        finish(result == 0 ? null : result as int);
+        return;
+      }
+    });
+  }
+}
+
+final class _PendingRead {
+  _PendingRead(this.data, this.done);
+
+  final void Function(Uint8List) data;
+  final void Function(int? errno) done;
+}
+
+/// Bytes read from a child's pipe in one `read`.
+const _kReadChunk = 65536;
+
+/// One nonblocking read of [fd]: null when it is not readable yet, the bytes
+/// read, 0 at end of file, or the errno of a failed read. [pfd] holds one
+/// `struct pollfd`; [buf] holds [_kReadChunk] bytes.
+Object? _readIfReady(_Libc n, int fd, Pointer<Int32> pfd, Pointer<Uint8> buf) {
+  pfd[0] = fd;
+  pfd[1] = _pollIn;
+  final ready = n.poll(pfd, 1, 0);
+  if (ready < 0) {
+    final code = codeForErrno(n.errno);
+    return code == 'EINTR' || code == 'EAGAIN' ? null : n.errno;
+  }
+  if (ready == 0) return null;
+  final got = n.read(fd, buf, _kReadChunk);
+  if (got > 0) return Uint8List.fromList(buf.asTypedList(got));
+  if (got == 0) return 0;
+  final code = codeForErrno(n.errno);
+  return code == 'EINTR' || code == 'EAGAIN' ? null : n.errno;
 }
 
 final class _PendingExit {
@@ -1377,10 +1487,12 @@ final class _PendingExit {
 
 /// The spawning isolate's handle to the helper isolate of [_ExitReactor].
 ///
-/// Descriptors go to the helper as 4-byte writes to a pipe, which wake its
-/// `poll`; -1 stops it. A write of at most PIPE_BUF bytes is atomic. The
-/// helper sends back each descriptor that becomes ready, then forgets it, so
-/// the spawning isolate can close it.
+/// Requests go to the helper as 8-byte writes to a pipe (a kind, then a
+/// descriptor), which wake its `poll`; [_kStopHelper] stops it. A write of
+/// at most PIPE_BUF bytes is atomic. For an exit descriptor, the helper
+/// sends back the descriptor when it becomes ready, then forgets it. For an
+/// output pipe, it sends each chunk it reads, then the end, then forgets
+/// it. Either way the spawning isolate closes the descriptor.
 final class _ExitHelper {
   _ExitHelper._(this._port, this._wakeWrite);
 
@@ -1390,6 +1502,8 @@ final class _ExitHelper {
 
   static _ExitHelper? start(
     void Function(int fd) onReady,
+    void Function(int fd, Uint8List bytes) onData,
+    void Function(int fd, int? errno) onEnd,
     void Function() onFailed,
   ) {
     final n = _native!;
@@ -1403,6 +1517,19 @@ final class _ExitHelper {
         if (helper._stopped) return;
         if (message is int) {
           onReady(message);
+        } else if (message is List && message.length == 3) {
+          // [kind, fd, payload] from the helper. The VM's error message for
+          // onError is a 2-element list, so the length tells them apart.
+          final fd = message[1] as int;
+          if (message[0] == _kReplyData) {
+            onData(
+              fd,
+              (message[2] as TransferableTypedData).materialize().asUint8List(),
+            );
+          } else {
+            final errno = message[2] as int;
+            onEnd(fd, errno == 0 ? null : errno);
+          }
         } else {
           // An error list, or null when the helper isolate exits.
           helper.stop();
@@ -1431,30 +1558,43 @@ final class _ExitHelper {
     }
   }
 
-  void add(int fd) => _send(fd);
+  void add(int fd) => _send(_kWatchExit, fd);
+
+  void addReader(int fd) => _send(_kWatchRead, fd);
 
   void stop() {
     if (_stopped) return;
     _stopped = true;
-    _send(-1);
+    _send(_kStopHelper, -1);
     _native!.close(_wakeWrite);
     _port.close();
   }
 
-  void _send(int value) {
+  void _send(int kind, int fd) {
     final n = _native!;
-    final buf = calloc<Uint8>(4);
+    final buf = calloc<Uint8>(8);
     try {
-      ByteData.sublistView(buf.asTypedList(4)).setInt32(0, value, Endian.host);
+      ByteData.sublistView(buf.asTypedList(8))
+        ..setInt32(0, kind, Endian.host)
+        ..setInt32(4, fd, Endian.host);
       int wrote;
       do {
-        wrote = n.write(_wakeWrite, buf, 4);
+        wrote = n.write(_wakeWrite, buf, 8);
       } while (wrote < 0 && codeForErrno(n.errno) == 'EINTR');
     } finally {
       calloc.free(buf);
     }
   }
 }
+
+/// Helper requests: watch an exit descriptor, read an output pipe, stop.
+const _kWatchExit = 0;
+const _kWatchRead = 1;
+const _kStopHelper = 2;
+
+/// Helper replies for an output pipe: a chunk, or the end (errno, 0 = EOF).
+const _kReplyData = 0;
+const _kReplyEnd = 1;
 
 final class _ExitHelperStart {
   const _ExitHelperStart(this.port, this.wakeRead);
@@ -1470,13 +1610,16 @@ const _kExitHelperPollMs = 500;
 void _exitHelperMain(_ExitHelperStart start) {
   final n = _native!;
   final wakeRead = start.wakeRead;
-  final fds = <int>[];
-  final buf = calloc<Uint8>(256);
+  // Exit descriptors, then output pipes, in poll order after the wake pipe.
+  final exits = <int>[];
+  final reads = <int>[];
+  final wake = calloc<Uint8>(256);
+  final data = calloc<Uint8>(_kReadChunk);
   var capacity = 16;
   var pfd = calloc<Int32>(2 * capacity);
   try {
     while (true) {
-      final count = fds.length + 1;
+      final count = exits.length + reads.length + 1;
       if (count > capacity) {
         calloc.free(pfd);
         while (capacity < count) {
@@ -1487,9 +1630,14 @@ void _exitHelperMain(_ExitHelperStart start) {
       // struct pollfd: int fd; short events; short revents.
       pfd[0] = wakeRead;
       pfd[1] = _pollIn;
-      for (var i = 0; i < fds.length; i++) {
-        pfd[2 * i + 2] = fds[i];
+      for (var i = 0; i < exits.length; i++) {
+        pfd[2 * i + 2] = exits[i];
         pfd[2 * i + 3] = _pollIn;
+      }
+      final readBase = exits.length + 1;
+      for (var i = 0; i < reads.length; i++) {
+        pfd[2 * (readBase + i)] = reads[i];
+        pfd[2 * (readBase + i) + 1] = _pollIn;
       }
       final ready = n.poll(pfd, count, _kExitHelperPollMs);
       if (ready < 0) {
@@ -1497,27 +1645,52 @@ void _exitHelperMain(_ExitHelperStart start) {
         throw StateError('poll failed: errno ${n.errno}');
       }
       if (ready == 0) continue;
-      for (var i = fds.length - 1; i >= 0; i--) {
+      // Output first: a pipe is read before the exit is reported, which
+      // keeps the order of the per-child dart:io reader.
+      for (var i = reads.length - 1; i >= 0; i--) {
+        if ((pfd[2 * (readBase + i) + 1] >> 16) & 0xffff == 0) continue;
+        final fd = reads[i];
+        final got = n.read(fd, data, _kReadChunk);
+        if (got > 0) {
+          start.port.send(<Object>[
+            _kReplyData,
+            fd,
+            TransferableTypedData.fromList([
+              Uint8List.fromList(data.asTypedList(got)),
+            ]),
+          ]);
+          continue;
+        }
+        if (got < 0) {
+          final code = codeForErrno(n.errno);
+          if (code == 'EINTR' || code == 'EAGAIN') continue;
+        }
+        reads.removeAt(i);
+        start.port.send(<Object>[_kReplyEnd, fd, got == 0 ? 0 : n.errno]);
+      }
+      for (var i = exits.length - 1; i >= 0; i--) {
         if ((pfd[2 * i + 3] >> 16) & 0xffff == 0) continue;
-        start.port.send(fds.removeAt(i));
+        start.port.send(exits.removeAt(i));
       }
       if ((pfd[1] >> 16) & 0xffff == 0) continue;
-      final got = n.read(wakeRead, buf, 256);
+      final got = n.read(wakeRead, wake, 256);
       if (got < 0 && codeForErrno(n.errno) == 'EINTR') continue;
       // 0: the spawning isolate closed the pipe.
       if (got <= 0) return;
-      // The wake pipe carries only 4-byte writes, and a pipe read returns
+      // The wake pipe carries only 8-byte writes, and a pipe read returns
       // whole writes when the buffer holds whole writes.
-      final values = ByteData.sublistView(buf.asTypedList(got));
-      for (var offset = 0; offset + 4 <= got; offset += 4) {
-        final fd = values.getInt32(offset, Endian.host);
-        if (fd < 0) return;
-        fds.add(fd);
+      final values = ByteData.sublistView(wake.asTypedList(got));
+      for (var offset = 0; offset + 8 <= got; offset += 8) {
+        final kind = values.getInt32(offset, Endian.host);
+        final fd = values.getInt32(offset + 4, Endian.host);
+        if (kind == _kStopHelper) return;
+        (kind == _kWatchRead ? reads : exits).add(fd);
       }
     }
   } finally {
     n.close(wakeRead);
-    calloc.free(buf);
+    calloc.free(wake);
+    calloc.free(data);
     calloc.free(pfd);
   }
 }

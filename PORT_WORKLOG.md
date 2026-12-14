@@ -120,6 +120,16 @@ Each one is marked `TELOSNEX DEVIATION` in the code and has a test in
   a descriptor, or any child after the helper fails, uses the 10 ms timer.
   Exit status, events and their order are unchanged.
 
+- `child_process.dart` output pipes: the port read each child's stdout and
+  stderr with `File('/dev/fd/N').openRead()`. That reads with blocking
+  `read` calls on the dart:io thread pool, one pool thread per pipe for as
+  long as the child runs. The pool also serves DNS lookups and file I/O,
+  so enough running children stalled both. The exit helper isolate now
+  also polls each output pipe and reads it only when it is readable; after
+  the helper fails, a 10 ms timer on the spawning isolate does the same.
+  Bytes, their order per pipe, and the 'close' event after both pipes end
+  are unchanged.
+
 - `SandboxManager.wrapWithSandbox` / `wrapWithSandboxArgv`: on macOS and
   Linux, `PartialSandboxRuntimeConfig.omitDefaultWritablePaths` removes the
   default writes to `/tmp/claude`, `/private/tmp/claude`, `~/.npm/_logs`, and

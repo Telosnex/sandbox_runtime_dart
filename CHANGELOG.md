@@ -1,3 +1,13 @@
+## 1.0.2
+
+- A child's stdout and stderr are read on the helper isolate that watches
+  child exits, not with `File('/dev/fd/N').openRead()`. `openRead` made a
+  blocking read on a dart:io thread pool thread for each pipe of each
+  running child. DNS lookups and file I/O use the same pool, so about 16
+  idle children stalled them until the children wrote or exited. With 64
+  idle children, a file read and a DNS lookup took 20 s (until the children
+  exited) before, and under 10 ms now.
+
 ## 1.0.1
 
 - Child exits are watched by one helper isolate that waits on every
