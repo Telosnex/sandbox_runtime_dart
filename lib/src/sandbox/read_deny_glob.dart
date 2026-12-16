@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime src/sandbox/read-deny-glob.ts @ 0bbebed.
+// Ported from sandbox-runtime src/sandbox/read-deny-glob.ts @ 18a8172.
 // ignore_for_file: slash_for_doc_comments, constant_identifier_names
 
 import '../utils/debug.dart';

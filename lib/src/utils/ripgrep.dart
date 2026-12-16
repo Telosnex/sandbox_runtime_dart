@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime src/utils/ripgrep.ts @ 0bbebed.
+// Ported from sandbox-runtime src/utils/ripgrep.ts @ 18a8172.
 // ignore_for_file: slash_for_doc_comments
 
 import 'dart:async';

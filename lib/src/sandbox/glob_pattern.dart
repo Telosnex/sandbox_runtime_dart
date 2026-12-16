@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime src/sandbox/glob-pattern.ts @ 0bbebed.
+// Ported from sandbox-runtime src/sandbox/glob-pattern.ts @ 18a8172.
 // ignore_for_file: slash_for_doc_comments, constant_identifier_names
 // ignore_for_file: dangling_library_doc_comments, non_constant_identifier_names
 

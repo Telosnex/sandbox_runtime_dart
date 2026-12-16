@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime src/sandbox/http-proxy.ts @ 0bbebed.
+// Ported from sandbox-runtime src/sandbox/http-proxy.ts @ 18a8172.
 // ignore_for_file: constant_identifier_names, dangling_library_doc_comments
 // ignore_for_file: slash_for_doc_comments, curly_braces_in_flow_control_structures
 // ignore_for_file: prefer_interpolation_to_compose_strings, non_constant_identifier_names
@@ -316,6 +316,10 @@ abstract interface class HttpProxyServerOptions {
    * (e.g. a GIT_SSH_COMMAND through this proxy) stops working.
    */
   bool? get refuseOpaqueTunnels;
+
+  /** Asked about a CONNECT that turns out to carry no TLS. True closes it. */
+  Future<bool> Function(int port, String host, [String? encodedCommand])?
+  get refuseTunnel;
 
   /**
    * When true, a request whose Host header (or, on the TLS-terminated path,
@@ -922,6 +926,15 @@ http.NodeHttpServer createHttpProxyServer(HttpProxyServerOptions options) {
             reason: 'tunnel carries no TLS and cannot be inspected',
             encodedCommand: auth.encodedCommand,
           ));
+          socket.destroy();
+          return;
+        }
+        if (await options.refuseTunnel?.call(
+              port,
+              hostname,
+              auth.encodedCommand,
+            ) ==
+            true) {
           socket.destroy();
           return;
         }

@@ -1,16 +1,24 @@
-// Ported from sandbox-runtime test/sandbox/macos-allow-local-binding.test.ts @ 0bbebed.
+// Ported from sandbox-runtime test/sandbox/macos-allow-local-binding.test.ts @ 18a8172.
 import 'dart:io';
 
 import 'package:test/test.dart';
+import 'package:sandbox_runtime/src/node/events.dart' show once;
+import 'package:sandbox_runtime/src/node/net.dart'
+    show NodeAddress, createServer;
 import 'package:sandbox_runtime/src/sandbox/macos_sandbox_utils.dart';
 
-ProcessResult runInSandbox(String pythonCode, bool allowLocalBinding) {
+ProcessResult runInSandbox(
+  String pythonCode,
+  bool allowLocalBinding, [
+  List<int>? allowLocalPorts,
+]) {
   final command = 'python3 -c "$pythonCode"';
   final wrappedCommand = wrapCommandWithSandboxMacOS(
     MacOSSandboxParams(
       command: command,
       needsNetworkRestriction: true,
       allowLocalBinding: allowLocalBinding,
+      allowLocalPorts: allowLocalPorts,
       readConfig: null,
       writeConfig: null,
     ),
@@ -121,6 +129,29 @@ void main() {
         );
 
         expect(result.exitCode, isNot(0));
+      });
+
+      test('allowLocalPorts opens connecting to those ports alone', () async {
+        final server = createServer().listen(0, '127.0.0.1');
+        await once(server, 'listening');
+        final port = (server.address() as NodeAddress).port;
+        ProcessResult run(String code, List<int> ports) =>
+            runInSandbox(code, false, ports);
+        try {
+          expect(
+            run(connectTCP('127.0.0.1', port), [port]).stdout,
+            contains('CONNECTED'),
+          );
+          for (final result in [
+            run(connectTCP('127.0.0.1', port), [port - 1]),
+            run(connectTCP('1.1.1.1', 443), [443]),
+            run(bindIPv4('127.0.0.1'), [port]),
+          ]) {
+            expect(result.stderr, contains('Operation not permitted'));
+          }
+        } finally {
+          server.close();
+        }
       });
     });
   }, skip: Platform.isMacOS ? false : 'requires macOS Seatbelt');

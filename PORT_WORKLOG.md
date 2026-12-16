@@ -1,7 +1,41 @@
 # Port worklog
 
 Upstream: https://github.com/anthropics/sandbox-runtime, checked out at
-`~/dev/sandbox-runtime`. Port baseline: v0.0.83, commit `0bbebed` (synced 2026-11-14 from v0.0.79, `24eb39e`).
+`~/dev/sandbox-runtime`. Port baseline: main after v0.0.83, commit `18a8172` (synced 2026-12-16 from v0.0.83, `0bbebed`).
+
+## Sync to 18a8172 (2026-12-16)
+
+The port follows upstream `18a8172`, 7 commits after v0.0.83 (#899, #901,
+#902, #910). Every header names `18a8172`.
+
+- New upstream files ported: `network-rules.ts` and its test,
+  `default-allow.test.ts`, `macos-network-only.test.ts`. The other changes
+  are in `macos-sandbox-utils`, `sandbox-config`, `sandbox-manager`,
+  `linux-sandbox-utils`, `http-proxy`, `mux-proxy`, `sandbox-schemas` and
+  `index`, with their tests.
+- `default` is a reserved word in Dart. The config classes name the field
+  `default_`; the JSON key and the schema stay `default`.
+- A network rule's `when` can be any value, `null` included, and upstream
+  tells an absent `when` from `when: null`. `NetworkRuleEntry`,
+  `NetworkRuleUnless` and `HostRule` keep that with `hasWhen`.
+  `structuredClone` keeps a `when` by reference.
+- The unions `NetworkGrant` and `NetworkRestriction` are `Object` (a String
+  or a `NetworkRuleEntry`). `RuleVerdict` and `RuleQuestion` are sealed
+  classes, with `RuleVerdictAllow/Ask/Deny` and
+  `RuleQuestionHost/Request`. `NetworkConfig` implements `NetworkRules`.
+- Shims: `globals.dart` gets `decodeURIComponent` (JS's errors:
+  `Uri.decodeComponent` refuses text that is not ASCII and accepts escapes
+  that JS refuses). `Readable.toWeb` no longer closes a stream that was
+  cancelled (Node 22 `wasCanceled`); before, a request that
+  `filterRequest` refused could throw after its body ended.
+- `macos-network-only.test.ts` runs its probe script with
+  `process.execPath`. Here the script is Dart, compiled once with
+  `dart compile exe`, so that the sandbox runs a binary.
+- With the deviations: under `allowByDefault`, macOS and Linux skip the
+  built-in write denies also for `mandatoryDenyRoots`, as upstream skips
+  them for the cwd. A caller `temporaryDirectory` is still the TMPDIR; the
+  folder that `allowByDefault` makes keeps its socket grant and
+  `TMUX_TMPDIR`.
 
 ## Sync to v0.0.83 (2026-11-14)
 

@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime test/config-validation.test.ts @ 0bbebed.
+// Ported from sandbox-runtime test/config-validation.test.ts @ 18a8172.
 import 'dart:convert';
 
 import 'package:test/test.dart';
@@ -2655,6 +2655,24 @@ void main() {
         });
       });
     });
+
+    test('network.allowLocalPorts takes port numbers alone', () {
+      bool parse(Object? allowLocalPorts) => NetworkConfigSchema
+          .shape['allowLocalPorts']!
+          .safeParse(allowLocalPorts)
+          .success;
+      expect(parse([1, 65535]), true);
+      for (final bad in [
+        [0],
+        [65536],
+        [1.5],
+        ['*'],
+        80,
+      ]) {
+        expect(parse(bad), false);
+      }
+    });
+
     group('network.allowLocalBinding', () {
       ConfigParseResult<SandboxRuntimeConfig> parse(
         Map<String, Object?> network,

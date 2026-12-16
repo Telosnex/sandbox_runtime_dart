@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime src/sandbox/proxy-only.ts @ 0bbebed.
+// Ported from sandbox-runtime src/sandbox/proxy-only.ts @ 18a8172.
 // ignore_for_file: dangling_library_doc_comments, slash_for_doc_comments
 // ignore_for_file: constant_identifier_names
 
@@ -447,6 +447,9 @@ class _HttpProxyServerOptions implements HttpProxyServerOptions {
   final List<String>? stripResponseHeaders;
   @override
   final bool? refuseOpaqueTunnels;
+  @override
+  final Future<bool> Function(int port, String host, [String? encodedCommand])?
+  refuseTunnel = null;
   @override
   final bool? requireHostMatch;
   @override

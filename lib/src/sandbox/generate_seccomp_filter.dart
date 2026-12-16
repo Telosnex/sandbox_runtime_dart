@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime src/sandbox/generate-seccomp-filter.ts @ 0bbebed.
+// Ported from sandbox-runtime src/sandbox/generate-seccomp-filter.ts @ 18a8172.
 // ignore_for_file: constant_identifier_names, slash_for_doc_comments
 
 import 'package:path/path.dart' as path;

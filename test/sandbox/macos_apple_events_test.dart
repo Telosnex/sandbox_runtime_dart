@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime test/sandbox/macos-apple-events.test.ts @ 0bbebed.
+// Ported from sandbox-runtime test/sandbox/macos-apple-events.test.ts @ 18a8172.
 import 'dart:convert';
 import 'dart:io';
 

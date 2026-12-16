@@ -10,6 +10,7 @@
 // pulling `filterRequest` out and putting the reference back; here functions
 // pass through by reference, which is what that workaround produces.
 
+import '../sandbox/network_rules.dart' show NetworkRuleEntry, NetworkRuleUnless;
 import '../sandbox/sandbox_config.dart';
 
 /// Node's global `structuredClone(value)`: a deep copy of [value].
@@ -59,6 +60,30 @@ Object? _clone(Object? v) {
         SrtWinConfig() ||
         WindowsConfig():
       return v;
+    // A `when` is kept by reference, as a function is: Dart cannot copy an
+    // object of a class this file doesn't know.
+    case NetworkRuleEntry():
+      final path = _clone(v.path)!;
+      final unless = v.unless == null ? null : [...v.unless!.map(_clone)];
+      return v.hasWhen
+          ? NetworkRuleEntry(
+              path: path,
+              when: v.when,
+              unless: unless?.cast<Object>(),
+              reason: v.reason,
+              yesLasts: v.yesLasts,
+            )
+          : NetworkRuleEntry(
+              path: path,
+              unless: unless?.cast<Object>(),
+              reason: v.reason,
+              yesLasts: v.yesLasts,
+            );
+    case NetworkRuleUnless():
+      final path = _clone(v.path);
+      return v.hasWhen
+          ? NetworkRuleUnless(path: path, when: v.when)
+          : NetworkRuleUnless(path: path);
     case MitmProxyConfig():
       return MitmProxyConfig(socketPath: v.socketPath, domains: [...v.domains]);
     case TlsTerminateConfig():
@@ -71,17 +96,28 @@ Object? _clone(Object? v) {
         handshakeTimeoutMs: v.handshakeTimeoutMs,
       );
     case NetworkConfig():
+      List<Object>? rules(List<Object>? list) =>
+          list == null ? null : [for (final each in list) _clone(each)!];
       return NetworkConfig(
+        default_: v.default_,
         allowedDomains: [...v.allowedDomains],
         deniedDomains: [...v.deniedDomains],
         deniedDomainReasons: v.deniedDomainReasons == null
             ? null
             : Map.of(v.deniedDomainReasons!),
+        allowRead: rules(v.allowRead),
+        allowWrite: rules(v.allowWrite),
+        askRead: rules(v.askRead),
+        askWrite: rules(v.askWrite),
+        denyRead: rules(v.denyRead),
+        denyWrite: rules(v.denyWrite),
+        ruleCallbacks: v.ruleCallbacks,
         strictAllowlist: v.strictAllowlist,
         deniedResolvedAddresses: _l(v.deniedResolvedAddresses),
         allowUnixSockets: _l(v.allowUnixSockets),
         allowAllUnixSockets: v.allowAllUnixSockets,
         allowLocalBinding: v.allowLocalBinding,
+        allowLocalPorts: _l(v.allowLocalPorts),
         allowMachLookup: _l(v.allowMachLookup),
         httpProxyPort: v.httpProxyPort,
         socksProxyPort: v.socksProxyPort,
@@ -97,6 +133,7 @@ Object? _clone(Object? v) {
       );
     case FilesystemConfig():
       return FilesystemConfig(
+        default_: v.default_,
         disabled: v.disabled,
         denyRead: [...v.denyRead],
         allowRead: _l(v.allowRead),
@@ -143,6 +180,7 @@ Object? _clone(Object? v) {
       return GitConfig(safeDirectories: [...v.safeDirectories]);
     case SandboxRuntimeConfig():
       return SandboxRuntimeConfig(
+        default_: v.default_,
         network: structuredClone(v.network),
         filesystem: structuredClone(v.filesystem),
         credentials: structuredClone(v.credentials),

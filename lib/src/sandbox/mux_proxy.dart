@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime src/sandbox/mux-proxy.ts @ 0bbebed.
+// Ported from sandbox-runtime src/sandbox/mux-proxy.ts @ 18a8172.
 // ignore_for_file: slash_for_doc_comments, dangling_library_doc_comments, constant_identifier_names, non_constant_identifier_names
 
 import 'dart:async';
@@ -35,6 +35,7 @@ class MuxProxyOptions {
     required this.handleSocksConnection,
     this.firstByteTimeoutMs,
     this.httpBackendPortRange,
+    this.httpBackendOnTcp,
   });
 
   /**
@@ -63,6 +64,12 @@ class MuxProxyOptions {
    * platforms (unix socket needs no port).
    */
   final (int, int)? httpBackendPortRange;
+
+  /**
+   * Have the HTTP backend listen on TCP. For when commands can write anywhere
+   * and so could put another socket in the place of the backend's.
+   */
+  final bool? httpBackendOnTcp;
 }
 
 abstract interface class MuxProxyServer {
@@ -120,7 +127,8 @@ String _unixSocketPath() {
 MuxProxyServer createMuxProxyServer(MuxProxyOptions opts) {
   final firstByteTimeoutMs =
       opts.firstByteTimeoutMs ?? _DEFAULT_FIRST_BYTE_TIMEOUT_MS;
-  final isWindows = getPlatform() == 'windows';
+  final listensOnTcp =
+      getPlatform() == 'windows' || opts.httpBackendOnTcp == true;
 
   // Where the HTTP backend listens. Exactly one of these is set after
   // listenHttpBackend() resolves.
@@ -221,7 +229,7 @@ MuxProxyServer createMuxProxyServer(MuxProxyOptions opts) {
       return addr is net.NodeAddress ? addr.port : null;
     },
     listenHttpBackend: () async {
-      if (!isWindows) {
+      if (!listensOnTcp) {
         final path = _unixSocketPath();
         // A prior process with the same PID may have crashed without
         // unlinking; clear any stale file so listen() doesn't EADDRINUSE.
