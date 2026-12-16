@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime src/sandbox/sandbox-schemas.ts @ 0bbebed.
+// Ported from sandbox-runtime src/sandbox/sandbox-schemas.ts @ 18a8172.
 // ignore_for_file: slash_for_doc_comments, doc_directive_unknown
 
 import 'dart:async';
@@ -85,6 +85,8 @@ class FsWriteRestrictionConfig {
   List<String>? literalAllowOnly;
   List<String> denyWithinAllow;
   List<String>? literalDenyWithinAllow;
+  /** `allowOnly` is the root, and only the caller's own denies apply. */
+  bool? allowByDefault;
   // TELOSNEX DEVIATION: Keep the command's roots with its other write rules.
   final List<String>? mandatoryDenyRoots;
 
@@ -93,6 +95,7 @@ class FsWriteRestrictionConfig {
     this.literalAllowOnly,
     required this.denyWithinAllow,
     this.literalDenyWithinAllow,
+    this.allowByDefault,
     // TELOSNEX DEVIATION: Carry the optional roots to the platform builder.
     this.mandatoryDenyRoots,
   });

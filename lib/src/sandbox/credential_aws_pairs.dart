@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime src/sandbox/credential-aws-pairs.ts @ 0bbebed.
+// Ported from sandbox-runtime src/sandbox/credential-aws-pairs.ts @ 18a8172.
 // ignore_for_file: constant_identifier_names, dangling_library_doc_comments, slash_for_doc_comments, prefer_interpolation_to_compose_strings, library_private_types_in_public_api
 
 import '../node/console.dart' as console;

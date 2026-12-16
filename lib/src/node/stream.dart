@@ -465,6 +465,7 @@ class Readable extends NodeStream {
     }
     final objectMode = streamReadable.readableObjectMode;
     late ReadableStreamDefaultController<T> controller;
+    var wasCanceled = false;
     void onData(Object? chunk) {
       controller.enqueue(chunk as T);
       final size = controller.desiredSize;
@@ -481,6 +482,10 @@ class Readable extends NodeStream {
         controller.error(error);
         return;
       }
+      // Was already canceled
+      if (wasCanceled) {
+        return;
+      }
       controller.close();
     }
 
@@ -490,7 +495,10 @@ class Readable extends NodeStream {
     return ReadableStream<T>(
       start: (c) => controller = c,
       pull: (_) => streamReadable.resume(),
-      cancel: (reason) => streamReadable.destroy(reason),
+      cancel: (reason) {
+        wasCanceled = true;
+        streamReadable.destroy(reason);
+      },
     );
   }
 

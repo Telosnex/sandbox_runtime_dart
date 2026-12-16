@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime src/sandbox/linux-sandbox-utils.ts @ 0bbebed.
+// Ported from sandbox-runtime src/sandbox/linux-sandbox-utils.ts @ 18a8172.
 // ignore_for_file: slash_for_doc_comments, constant_identifier_names
 // ignore_for_file: doc_directive_unknown, non_constant_identifier_names
 // ignore_for_file: curly_braces_in_flow_control_structures
@@ -265,7 +265,7 @@ const _MAX_MISSING_NAMES_PASSED = 40;
  * removes access, and the mask must land on the inode that writes through
  * the symlink actually reach.
  */
-String? _resolveSymlinkedDenyPath(
+String? resolveSymlinkedDenyPath(
   String targetPath, [
   List<String>? alsoDenied,
 ]) {
@@ -2787,14 +2787,15 @@ Future<({List<String> args, int mandatoryDenyArgs})> _generateFilesystemArgs(
         .toSet();
     final denyPaths = [
       ...configuredDenyPaths,
-      for (final root in mandatoryDenyRoots ?? const <String?>{null})
-        ...(await _linuxGetMandatoryDenyPaths(
-          ripgrepConfig,
-          mandatoryDenySearchDepth,
-          allowGitConfig,
-          abortSignal,
-          root,
-        )),
+      if (writeConfig.allowByDefault != true)
+        for (final root in mandatoryDenyRoots ?? const <String?>{null})
+          ...(await _linuxGetMandatoryDenyPaths(
+            ripgrepConfig,
+            mandatoryDenySearchDepth,
+            allowGitConfig,
+            abortSignal,
+            root,
+          )),
     ];
     // INVARIANT: one plan, one working directory. A relative entry is resolved
     // against it on both sides of the await above, the only one here.
@@ -2830,7 +2831,7 @@ Future<({List<String> args, int mandatoryDenyArgs})> _generateFilesystemArgs(
       if (rawPath.startsWith('/dev/')) {
         continue;
       }
-      final resolvedPath = _resolveSymlinkedDenyPath(rawPath, denyPaths);
+      final resolvedPath = resolveSymlinkedDenyPath(rawPath, denyPaths);
       if (resolvedPath == null || resolvedPath.startsWith('/dev/')) {
         continue;
       }
@@ -3129,7 +3130,7 @@ Future<({List<String> args, int mandatoryDenyArgs})> _generateFilesystemArgs(
       // symlink) or lands on the target inode anyway (file symlink). Writes
       // through the original symlinked path resolve to the same denied
       // target inside the mount namespace.
-      final normalizedPath = _resolveSymlinkedDenyPath(rawPath);
+      final normalizedPath = resolveSymlinkedDenyPath(rawPath);
       if (normalizedPath == null) {
         // Unresolvable: a symlink cycle, or a chain past the ELOOP bound.
         // Fail closed. Dropping the deny here would sandbox the command with
@@ -3948,6 +3949,7 @@ Future<String> wrapCommandWithSandboxLinux(LinuxSandboxParams params) async {
           // TELOSNEX DEVIATION: Don't set the legacy shared TMPDIR when opted out
           // or when the command has its own temp directory.
           writeConfig == null ||
+              writeConfig.allowByDefault == true ||
               params.skipDefaultTmpdir == true ||
               temporaryDirectory != null,
           attributionKey,

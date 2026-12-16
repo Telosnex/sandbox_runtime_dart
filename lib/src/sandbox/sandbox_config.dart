@@ -1,8 +1,10 @@
-// Ported from sandbox-runtime src/sandbox/sandbox-config.ts @ 0bbebed.
+// Ported from sandbox-runtime src/sandbox/sandbox-config.ts @ 18a8172.
 // ignore_for_file: constant_identifier_names, dangling_library_doc_comments
 // ignore_for_file: slash_for_doc_comments, curly_braces_in_flow_control_structures
 // ignore_for_file: prefer_interpolation_to_compose_strings, non_constant_identifier_names
 // ignore_for_file: doc_directive_unknown, unintended_html_in_doc_comment
+
+import 'dart:async';
 
 import 'package:path/path.dart' as node_path;
 
@@ -10,6 +12,15 @@ import '../node/fetch.dart' as fetch;
 import '../utils/platform.dart';
 import 'address.dart';
 import 'domain_pattern.dart';
+import 'network_rules.dart'
+    show
+        NetworkGrant,
+        NetworkRestriction,
+        NetworkRuleEntry,
+        NetworkRuleUnless,
+        NetworkRules,
+        RuleCallbacks,
+        RuleQuestion;
 import 'request_filter.dart';
 import 'sandbox_utils.dart';
 
@@ -354,6 +365,12 @@ final ConfigSchema<String> _addressRangeSchema = ConfigSchema((
   }
   return val;
 });
+
+/** What happens to whatever no list names. */
+final ConfigSchema<String> _defaultSchema = ConfigSchema(
+  (value, issues, path) =>
+      _enumValue(value, path, issues, const ['deny', 'allow']),
+);
 
 /**
  * Schema for filesystem paths
@@ -775,6 +792,275 @@ final ConfigSchema<CredentialsConfig> CredentialsConfigSchema = _notNull((
   );
 });
 
+/// zod `z.union(options)`: the first option that parses, or one
+/// `invalid_union` issue.
+T? _union<T>(
+  List<_ConfigParser<T>> options,
+  Object? value,
+  List<ConfigIssue> issues,
+  List<Object> path,
+) {
+  for (final option in options) {
+    final own = <ConfigIssue>[];
+    final parsed = option(value, own, path);
+    if (own.isEmpty && parsed != null) return parsed;
+  }
+  _addIssue(issues, path, 'Invalid input', code: 'invalid_union');
+  return null;
+}
+
+/// The `{ one, several }` that [_rulePathsSchema] returns. `several` is
+/// `string | string[]`.
+class _RulePathsSchemas {
+  const _RulePathsSchemas(this.one, this.several);
+  final ConfigSchema<String> one;
+  final ConfigSchema<Object> several;
+}
+
+/// A host as `hostSchema` takes it, then an optional path: `example.com/api/**`.
+_RulePathsSchemas _rulePathsSchema(ConfigSchema<String> hostSchema) {
+  final one = ConfigSchema<String>((value, issues, path) {
+    final val = _string(value, path, issues);
+    if (val != null && !hostSchema.safeParse(val.split('/').first).success) {
+      _addIssue(
+        issues,
+        path,
+        'Expected a host as in allowedDomains, then an optional path, such as "example.com/api/**"',
+      );
+    }
+    return val;
+  });
+  return _RulePathsSchemas(
+    one,
+    ConfigSchema<Object>(
+      (value, issues, path) => _union<Object>(
+        [
+          one._parser,
+          (value, issues, path) {
+            final list = _array(value, path, issues);
+            if (list == null) return null;
+            if (list.isEmpty) {
+              _addIssue(
+                issues,
+                path,
+                'Array must contain at least 1 element(s)',
+                code: 'too_small',
+              );
+            }
+            final out = <String>[];
+            for (var i = 0; i < list.length; i++) {
+              final item = one._parser(list[i], issues, [...path, i]);
+              if (item != null) out.add(item);
+            }
+            return out;
+          },
+        ],
+        value,
+        issues,
+        path,
+      ),
+    ),
+  );
+}
+
+final _RulePathsSchemas _grantedPaths = _rulePathsSchema(
+  _domainPortPatternSchema,
+);
+final _RulePathsSchemas _restrictedPaths = _rulePathsSchema(
+  ConfigSchema(
+    (value, issues, path) => _union<String>(
+      [
+        _deniedDomainPatternSchema._parser,
+        (value, issues, path) => _string(
+          value,
+          path,
+          issues,
+          regex: RegExp(r'^[\w.-]*\*[\w.*-]*(:[1-9]\d{0,4})?$'),
+        ),
+      ],
+      value,
+      issues,
+      path,
+    ),
+  ),
+);
+// whenSchema: z.unknown(), 'A condition for ruleCallbacks.holds to judge.
+// Without that callback the request is refused.' Every value is taken.
+
+/// zod `.strict()` on an object of [known] keys: null after an issue.
+Map<String, Object?>? _strictObject(
+  Object? value,
+  Set<String> known,
+  List<ConfigIssue> issues,
+  List<Object> path,
+) {
+  final obj = _object(value, path, issues);
+  if (obj == null) return null;
+  _unrecognizedKeys(obj, known, issues, path);
+  return obj;
+}
+
+List<NetworkGrant>? _networkGrants(
+  Object? value,
+  List<ConfigIssue> issues,
+  List<Object> path,
+) {
+  final list = _array(value, path, issues);
+  if (list == null) return null;
+  final out = <NetworkGrant>[];
+  for (var i = 0; i < list.length; i++) {
+    final item = _union<NetworkGrant>(
+      [
+        _grantedPaths.one._parser,
+        (value, issues, path) {
+          final obj = _strictObject(
+            value,
+            const {'path', 'when'},
+            issues,
+            path,
+          );
+          if (obj == null) return null;
+          final paths = _grantedPaths.several._parser(obj['path'], issues, [
+            ...path,
+            'path',
+          ]);
+          if (paths == null) return null;
+          return obj.containsKey('when')
+              ? NetworkRuleEntry(path: paths, when: obj['when'])
+              : NetworkRuleEntry(path: paths);
+        },
+      ],
+      list[i],
+      issues,
+      [...path, i],
+    );
+    if (item != null) out.add(item);
+  }
+  return out;
+}
+
+List<NetworkRestriction>? _networkRestrictions(
+  Object? value,
+  List<ConfigIssue> issues,
+  List<Object> path,
+) {
+  final list = _array(value, path, issues);
+  if (list == null) return null;
+  final out = <NetworkRestriction>[];
+  for (var i = 0; i < list.length; i++) {
+    final item = _union<NetworkRestriction>(
+      [
+        _restrictedPaths.one._parser,
+        (value, issues, path) {
+          final obj = _strictObject(
+            value,
+            const {'path', 'when', 'unless', 'reason', 'yesLasts'},
+            issues,
+            path,
+          );
+          if (obj == null) return null;
+          final paths = _restrictedPaths.several._parser(obj['path'], issues, [
+            ...path,
+            'path',
+          ]);
+          // What the rule leaves alone.
+          List<Object>? unless;
+          if (obj.containsKey('unless')) {
+            final raw = _array(obj['unless'], [...path, 'unless'], issues);
+            if (raw != null) {
+              unless = [];
+              for (var j = 0; j < raw.length; j++) {
+                final left = _union<Object>(
+                  [
+                    _grantedPaths.one._parser,
+                    (value, issues, path) {
+                      final obj = _strictObject(
+                        value,
+                        const {'path', 'when'},
+                        issues,
+                        path,
+                      );
+                      if (obj == null) return null;
+                      final paths = !obj.containsKey('path')
+                          ? null
+                          : _grantedPaths.several._parser(obj['path'], issues, [
+                              ...path,
+                              'path',
+                            ]);
+                      if (obj.containsKey('path') && paths == null) return null;
+                      return obj.containsKey('when')
+                          ? NetworkRuleUnless(path: paths, when: obj['when'])
+                          : NetworkRuleUnless(path: paths);
+                    },
+                  ],
+                  raw[j],
+                  issues,
+                  [...path, 'unless', j],
+                );
+                if (left != null) unless.add(left);
+              }
+            }
+          }
+          final reason = !obj.containsKey('reason')
+              ? null
+              : _string(obj['reason'], [...path, 'reason'], issues, min: 1);
+          // For ruleCallbacks.ask: the most that a yes may cover.
+          final yesLasts = !obj.containsKey('yesLasts')
+              ? null
+              : _enumValue(
+                  obj['yesLasts'],
+                  [...path, 'yesLasts'],
+                  issues,
+                  const ['request', 'session'],
+                );
+          if (paths == null) return null;
+          return obj.containsKey('when')
+              ? NetworkRuleEntry(
+                  path: paths,
+                  when: obj['when'],
+                  unless: unless,
+                  reason: reason,
+                  yesLasts: yesLasts,
+                )
+              : NetworkRuleEntry(
+                  path: paths,
+                  unless: unless,
+                  reason: reason,
+                  yesLasts: yesLasts,
+                );
+        },
+      ],
+      list[i],
+      issues,
+      [...path, i],
+    );
+    if (item != null) out.add(item);
+  }
+  return out;
+}
+
+List<int>? _localPorts(
+  Object? value,
+  List<ConfigIssue> issues,
+  List<Object> path,
+) {
+  final list = _array(value, path, issues);
+  if (list == null) return null;
+  final out = <int>[];
+  for (var i = 0; i < list.length; i++) {
+    final port = _number(
+      list[i],
+      [...path, i],
+      issues,
+      min: 1,
+      max: 65535,
+      integer: true,
+    );
+    if (port != null) out.add(port.toInt());
+  }
+  return out;
+}
+
 /**
  * Network configuration schema for validation
  */
@@ -782,6 +1068,19 @@ final ConfigSchema<NetworkConfig> NetworkConfigSchema = ConfigSchema(
   (value, issues, path) {
     final obj = _object(value, path, issues);
     if (obj == null) return null;
+    String? networkDefault;
+    if (_has(obj, 'default')) {
+      if (obj['default'] == 'deny') {
+        networkDefault = 'deny';
+      } else {
+        _addIssue(
+          issues,
+          [...path, 'default'],
+          'Invalid literal value, expected "deny"',
+          code: 'invalid_literal',
+        );
+      }
+    }
     final allowed = _stringList(
       obj['allowedDomains'],
       [...path, 'allowedDomains'],
@@ -813,6 +1112,40 @@ final ConfigSchema<NetworkConfig> NetworkConfigSchema = ConfigSchema(
         }
       }
     }
+    List<NetworkGrant>? grants(String key) => _has(obj, key)
+        ? _networkGrants(obj[key], issues, [...path, key])
+        : null;
+    List<NetworkRestriction>? restrictions(String key) => _has(obj, key)
+        ? _networkRestrictions(obj[key], issues, [...path, key])
+        : null;
+    final allowRead = grants('allowRead');
+    final allowWrite = grants('allowWrite');
+    final askRead = restrictions('askRead');
+    final askWrite = restrictions('askWrite');
+    final denyRead = restrictions('denyRead');
+    final denyWrite = restrictions('denyWrite');
+    RuleCallbacks? ruleCallbacks;
+    if (_has(obj, 'ruleCallbacks')) {
+      final raw = obj['ruleCallbacks'];
+      if (raw is RuleCallbacks) {
+        ruleCallbacks = raw;
+      } else if (raw is Map) {
+        final ask = raw['ask'];
+        final holds = raw['holds'];
+        ruleCallbacks = RuleCallbacks(
+          ask: ask is Function
+              ? (RuleQuestion question) =>
+                    Function.apply(ask, [question]) as FutureOr<Object>
+              : null,
+          holds: holds is Function
+              ? (Object? when, fetch.Request request) =>
+                    Function.apply(holds, [when, request]) as FutureOr<bool>
+              : null,
+        );
+      } else {
+        _addIssue(issues, [...path, 'ruleCallbacks'], 'Invalid input');
+      }
+    }
     bool? boolean(String key) =>
         _has(obj, key) ? _boolean(obj[key], [...path, key], issues) : null;
     List<String>? strings(String key, {int min = 0}) => _has(obj, key)
@@ -830,6 +1163,12 @@ final ConfigSchema<NetworkConfig> NetworkConfigSchema = ConfigSchema(
     final unix = strings('allowUnixSockets');
     final allUnix = boolean('allowAllUnixSockets');
     final localBinding = boolean('allowLocalBinding');
+    final localPorts = _has(obj, 'allowLocalPorts')
+        ? _localPorts(obj['allowLocalPorts'], issues, [
+            ...path,
+            'allowLocalPorts',
+          ])
+        : null;
     List<String>? mach;
     if (_has(obj, 'allowMachLookup')) {
       mach = _stringList(obj['allowMachLookup'], [
@@ -913,14 +1252,23 @@ final ConfigSchema<NetworkConfig> NetworkConfigSchema = ConfigSchema(
         : null;
     if (allowed == null || denied == null) return null;
     return NetworkConfig(
+      default_: networkDefault,
       allowedDomains: allowed,
       deniedDomains: denied,
       deniedDomainReasons: reasons,
+      allowRead: allowRead,
+      allowWrite: allowWrite,
+      askRead: askRead,
+      askWrite: askWrite,
+      denyRead: denyRead,
+      denyWrite: denyWrite,
+      ruleCallbacks: ruleCallbacks,
       strictAllowlist: strict,
       deniedResolvedAddresses: deniedAddresses,
       allowUnixSockets: unix,
       allowAllUnixSockets: allUnix,
       allowLocalBinding: localBinding,
+      allowLocalPorts: localPorts,
       allowMachLookup: mach,
       httpProxyPort: httpPort,
       socksProxyPort: socksPort,
@@ -941,6 +1289,11 @@ final ConfigSchema<NetworkConfig> NetworkConfigSchema = ConfigSchema(
       description:
           'Whether sandboxed commands may use local ports directly (default: false). macOS: allows binding and accepting on any local port and connecting to localhost on any port. Windows: allows connecting to loopback addresses (127.0.0.0/8, ::1) on any TCP or UDP port; it is part of the machine-wide filter set, so it MUST match how `srt-win install` was run (`--allow-loopback` or not) and a session that differs from the install is refused. Linux: ignored — the sandbox has its own network namespace, whose loopback is always usable and is not the host one. Every service listening on localhost becomes reachable, including any local proxy or forwarder that would carry traffic off the machine.',
     ),
+    'allowLocalPorts': ConfigSchema(
+      (v, issues, path) => _localPorts(v, issues, path),
+      description:
+          'macOS only: ports on localhost that sandboxed commands may connect to directly. Grants no binding or accepting. What listens there runs outside the sandbox.',
+    ),
   },
 );
 
@@ -954,6 +1307,9 @@ final ConfigSchema<FilesystemConfig> FilesystemConfigSchema = _notNull((
 ) {
   final obj = _object(value, path, issues);
   if (obj == null) return null;
+  final fsDefault = _has(obj, 'default')
+      ? _defaultSchema._parser(obj['default'], issues, [...path, 'default'])
+      : null;
   final disabled = _has(obj, 'disabled')
       ? _boolean(obj['disabled'], [...path, 'disabled'], issues)
       : null;
@@ -977,6 +1333,7 @@ final ConfigSchema<FilesystemConfig> FilesystemConfigSchema = _notNull((
       : null;
   if (denyRead == null || allowWrite == null || denyWrite == null) return null;
   return FilesystemConfig(
+    default_: fsDefault,
     disabled: disabled,
     denyRead: denyRead,
     allowRead: allowRead,
@@ -1603,6 +1960,9 @@ SandboxRuntimeConfigSchema = ConfigSchema((value, issues, path) {
   final obj = _object(value, path, issues);
   if (obj == null) return null;
   final before = issues.length;
+  final topDefault = _has(obj, 'default')
+      ? _defaultSchema._parser(obj['default'], issues, [...path, 'default'])
+      : null;
   final network = NetworkConfigSchema._parser(obj['network'], issues, [
     ...path,
     'network',
@@ -1669,6 +2029,7 @@ SandboxRuntimeConfigSchema = ConfigSchema((value, issues, path) {
       : null;
   if (network == null || filesystem == null) return null;
   final config = SandboxRuntimeConfig(
+    default_: topDefault,
     network: network,
     filesystem: filesystem,
     credentials: credentials,
@@ -1688,6 +2049,18 @@ SandboxRuntimeConfigSchema = ConfigSchema((value, issues, path) {
     git: git,
   );
   if (issues.length != before) return null;
+
+  void refuse(List<Object> at, String message) =>
+      _addIssue(issues, [...path, ...at], message);
+  if (config.default_ == 'allow' && config.network.default_ != 'deny') {
+    refuse(['default'], '"allow" needs network.default: "deny"');
+  }
+  if (config.default_ == 'allow' && getPlatform() != 'macos') {
+    refuse(['default'], '"allow" is supported on macOS only');
+  }
+  if (config.filesystem.default_ == 'allow' && getPlatform() == 'windows') {
+    refuse(['filesystem', 'default'], '"allow" is not supported on Windows');
+  }
 
   // filesystem.disabled drops every filesystem rule, the credential file
   // denies included (getFsReadConfig, getFsWriteConfig and
@@ -1999,7 +2372,12 @@ class TlsTerminateConfig {
   };
 }
 
-class NetworkConfig {
+class NetworkConfig implements NetworkRules {
+  /// Hosts that no list names are always denied. Must be spelled out beside a top-level default of "allow".
+  ///
+  /// Dart: the key `default`, a reserved word. Only `'deny'`.
+  final String? default_;
+
   /// List of allowed domains (e.g., ["github.com", "*.npmjs.org", "api.example.com:443"]). An optional ":port" suffix restricts the entry to that destination port.
   final List<String> allowedDomains;
 
@@ -2009,7 +2387,35 @@ class NetworkConfig {
   /// Optional model-facing reason keyed by the exact deniedDomains entry it explains (e.g., {"github.com:22": "SSH pushes to GitHub are blocked; use an https remote"}). Reported in the <sandbox_violations> line when that entry denies a connection, and to the sandboxed client as the status phrase of the 403 that answers its CONNECT; entries without one use a generic reason. Keys are matched by exact entry string, so a key with no matching deniedDomains entry never fires.
   final Map<String, String>? deniedDomainReasons;
 
-  /// If true, hosts not in allowedDomains are denied without consulting the ask callback, and a per-command allow list (registerCommandNetworkLists) is ignored. Set this when allowedDomains is policy enforcement, not a prompt-suppression hint.
+  /// Where GET and HEAD requests may go. Other requests to a host named here or in allowWrite are asked about.
+  @override
+  final List<NetworkGrant>? allowRead;
+
+  /// Where any request may go.
+  @override
+  final List<NetworkGrant>? allowWrite;
+
+  /// Where any request needs a yes from ruleCallbacks.ask.
+  @override
+  final List<NetworkRestriction>? askRead;
+
+  /// Where a request other than GET and HEAD needs a yes from ruleCallbacks.ask.
+  @override
+  final List<NetworkRestriction>? askWrite;
+
+  /// Where any request is refused.
+  @override
+  final List<NetworkRestriction>? denyRead;
+
+  /// Where a request other than GET and HEAD is refused.
+  @override
+  final List<NetworkRestriction>? denyWrite;
+
+  /// For library consumers: answers the ask lists and `when`.
+  @override
+  final RuleCallbacks? ruleCallbacks;
+
+  /// If true, hosts not in allowedDomains, allowRead or allowWrite are denied without consulting the ask callback, and a per-command allow list (registerCommandNetworkLists) is ignored. Set this when allowedDomains is policy enforcement, not a prompt-suppression hint.
   final bool? strictAllowlist;
 
   /// IP addresses / CIDR ranges (IPv4 or IPv6, unbracketed) that an allowed HOSTNAME must not resolve to, in addition to the built-in set (see README "Resolved-address check") and any IP literal listed in deniedDomains. A permitted name that resolves only into these is refused instead of dialed. A name may resolve to a denied address only if that IP literal (and port) is itself in allowedDomains. Not evaluated for connections routed through parentProxy (including one taken from HTTP_PROXY/HTTPS_PROXY) or mitmProxy (that hop resolves the name).
@@ -2024,6 +2430,9 @@ class NetworkConfig {
   /// Whether sandboxed commands may use local ports directly (default: false). macOS: allows binding and accepting on any local port and connecting to localhost on any port. Windows: allows connecting to loopback addresses (127.0.0.0/8, ::1) on any TCP or UDP port; it is part of the machine-wide filter set, so it MUST match how `srt-win install` was run (`--allow-loopback` or not) and a session that differs from the install is refused. Linux: ignored — the sandbox has its own network namespace, whose loopback is always usable and is not the host one. Every service listening on localhost becomes reachable, including any local proxy or forwarder that would carry traffic off the machine.
   final bool? allowLocalBinding;
 
+  /// macOS only: ports on localhost that sandboxed commands may connect to directly. Grants no binding or accepting. What listens there runs outside the sandbox.
+  final List<int>? allowLocalPorts;
+
   /// macOS only: Additional XPC/Mach service names to allow looking up. Supports trailing-wildcard prefix matching (e.g., "2BUA8C4S2C.com.1password.*"). Needed for tools like 1Password CLI, Playwright, or the iOS Simulator that communicate via XPC.
   final List<String>? allowMachLookup;
 
@@ -2036,7 +2445,7 @@ class NetworkConfig {
   /// Optional MITM proxy configuration. Routes matching domains through an upstream proxy via Unix socket while SRT still handles allow/deny filtering.
   final MitmProxyConfig? mitmProxy;
 
-  /// Per-request filter callback. Receives the parsed HTTP request (web-standard Request) and request details, and returns {action, reason?, status?} or, for an allow, header edits (removeHeaders, setHeaders) and an onResponse observer. Denied requests get the status (403 by default) with the reason. If the callback throws, the request is denied. Applies to plain HTTP through the proxy and, when tlsTerminate is configured, to terminated HTTPS. SRT does not provide a policy language; library consumers own matching. This and the five options after it are read when the proxy starts; updateConfig does not change them.
+  /// Per-request filter callback. Receives the parsed HTTP request (web-standard Request) and request details, and returns {action, reason?, status?} or, for an allow, header edits (removeHeaders, setHeaders) and an onResponse observer. Denied requests get the status (403 by default) with the reason. If the callback throws, the request is denied. Applies to plain HTTP through the proxy and, when tlsTerminate is configured, to terminated HTTPS. It is asked before allowRead and the lists beside it. This and the five options after it are read when the proxy starts; updateConfig does not change them.
   final FilterRequestCallback? filterRequest;
 
   /// Let a filterRequest allow set headers on plain-HTTP requests. Off by default: a header set there travels in cleartext, so while it is off an allow that carries setHeaders is refused with 403 for every request the proxy receives in cleartext, an absolute https:// URI included. An allow without setHeaders is unaffected and removals always apply.
@@ -2060,14 +2469,23 @@ class NetworkConfig {
   /// Upstream HTTP proxy for outbound connections. When set, SRT's proxy tunnels non-mitmProxy traffic through this parent instead of connecting directly. Falls back to HTTP_PROXY/HTTPS_PROXY/NO_PROXY env vars if unset.
   final ParentProxyConfig? parentProxy;
   const NetworkConfig({
+    this.default_,
     required this.allowedDomains,
     required this.deniedDomains,
     this.deniedDomainReasons,
+    this.allowRead,
+    this.allowWrite,
+    this.askRead,
+    this.askWrite,
+    this.denyRead,
+    this.denyWrite,
+    this.ruleCallbacks,
     this.strictAllowlist,
     this.deniedResolvedAddresses,
     this.allowUnixSockets,
     this.allowAllUnixSockets,
     this.allowLocalBinding,
+    this.allowLocalPorts,
     this.allowMachLookup,
     this.httpProxyPort,
     this.socksProxyPort,
@@ -2083,15 +2501,23 @@ class NetworkConfig {
   });
 
   Map<String, Object?> toJson() => {
+    if (default_ != null) 'default': default_,
     'allowedDomains': allowedDomains,
     'deniedDomains': deniedDomains,
     if (deniedDomainReasons != null) 'deniedDomainReasons': deniedDomainReasons,
+    if (allowRead != null) 'allowRead': _rulesToJson(allowRead!),
+    if (allowWrite != null) 'allowWrite': _rulesToJson(allowWrite!),
+    if (askRead != null) 'askRead': _rulesToJson(askRead!),
+    if (askWrite != null) 'askWrite': _rulesToJson(askWrite!),
+    if (denyRead != null) 'denyRead': _rulesToJson(denyRead!),
+    if (denyWrite != null) 'denyWrite': _rulesToJson(denyWrite!),
     if (strictAllowlist != null) 'strictAllowlist': strictAllowlist,
     if (deniedResolvedAddresses != null)
       'deniedResolvedAddresses': deniedResolvedAddresses,
     if (allowUnixSockets != null) 'allowUnixSockets': allowUnixSockets,
     if (allowAllUnixSockets != null) 'allowAllUnixSockets': allowAllUnixSockets,
     if (allowLocalBinding != null) 'allowLocalBinding': allowLocalBinding,
+    if (allowLocalPorts != null) 'allowLocalPorts': allowLocalPorts,
     if (allowMachLookup != null) 'allowMachLookup': allowMachLookup,
     if (httpProxyPort != null) 'httpProxyPort': httpProxyPort,
     if (socksProxyPort != null) 'socksProxyPort': socksProxyPort,
@@ -2109,7 +2535,37 @@ class NetworkConfig {
   };
 }
 
+/// The JSON form of a network rule list: a String stays one, an entry
+/// becomes its object.
+List<Object?> _rulesToJson(List<Object> list) => [
+  for (final each in list)
+    switch (each) {
+      NetworkRuleEntry() => {
+        'path': each.path,
+        if (each.hasWhen) 'when': each.when,
+        if (each.unless != null)
+          'unless': [
+            for (final left in each.unless!)
+              left is NetworkRuleUnless
+                  ? {
+                      if (left.path != null) 'path': left.path,
+                      if (left.hasWhen) 'when': left.when,
+                    }
+                  : left,
+          ],
+        if (each.reason != null) 'reason': each.reason,
+        if (each.yesLasts != null) 'yesLasts': each.yesLasts,
+      },
+      _ => each,
+    },
+];
+
 class FilesystemConfig {
+  /// Whether a path that no list names is writable. Falls back to the top-level default. With "allow", denyRead and denyWrite apply, the built-in mandatory write protections do NOT, and allowWrite is not needed. Reads are allowed either way. Not on Windows.
+  ///
+  /// Dart: the key `default`, a reserved word. `'deny' | 'allow'`.
+  final String? default_;
+
   /// Disable all filesystem policy enforcement. When true, no read or write rules are emitted: denyRead/allowRead/allowWrite/denyWrite are ignored, and the built-in mandatory write protections (.git/hooks, .git/config, shell rc files, .mcp.json, .vscode/.idea, .claude/commands, .claude/agents) are NOT applied. Use only when the sandboxed process is trusted with full host filesystem access. Network and credential-env restrictions still apply. On Linux, /dev is still replaced by the bwrap minimal devtmpfs.
   final bool? disabled;
 
@@ -2128,6 +2584,7 @@ class FilesystemConfig {
   /// Allow writes to .git/config files (default: false). Enables git remote URL updates while keeping .git/hooks protected.
   final bool? allowGitConfig;
   const FilesystemConfig({
+    this.default_,
     this.disabled,
     required this.denyRead,
     this.allowRead,
@@ -2137,6 +2594,7 @@ class FilesystemConfig {
   });
 
   Map<String, Object?> toJson() => {
+    if (default_ != null) 'default': default_,
     if (disabled != null) 'disabled': disabled,
     'denyRead': [for (final e in denyRead) e.toJson()],
     if (allowRead != null)
@@ -2505,6 +2963,11 @@ class WindowsConfig {
 }
 
 class SandboxRuntimeConfig {
+  /// What happens to whatever no section names (default: "deny"). "allow" is macOS only and needs network.default: "deny": only the network is restricted, and the apps and services that could use it for a command.
+  ///
+  /// Dart: the key `default`, a reserved word. `'deny' | 'allow'`.
+  final String? default_;
+
   /// Network restrictions configuration
   final NetworkConfig network;
 
@@ -2556,6 +3019,7 @@ class SandboxRuntimeConfig {
   /// Git configuration to inject via GIT_CONFIG_* env vars (cross-platform). `safeDirectories` marks paths as `safe.directory` without adding them to `filesystem.allowWrite`.
   final GitConfig? git;
   const SandboxRuntimeConfig({
+    this.default_,
     required this.network,
     required this.filesystem,
     this.credentials,
@@ -2576,6 +3040,7 @@ class SandboxRuntimeConfig {
   });
 
   Map<String, Object?> toJson() => {
+    if (default_ != null) 'default': default_,
     'network': network.toJson(),
     'filesystem': filesystem.toJson(),
     if (credentials != null) 'credentials': credentials!.toJson(),

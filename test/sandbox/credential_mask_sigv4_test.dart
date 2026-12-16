@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime test/sandbox/credential-mask-sigv4.test.ts @ 0bbebed.
+// Ported from sandbox-runtime test/sandbox/credential-mask-sigv4.test.ts @ 18a8172.
 // ignore_for_file: constant_identifier_names, non_constant_identifier_names, slash_for_doc_comments, prefer_interpolation_to_compose_strings
 /**
  * End-to-end SigV4 re-signing through the TLS-terminating proxy.

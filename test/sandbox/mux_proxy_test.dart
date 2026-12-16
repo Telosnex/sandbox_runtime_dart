@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime test/sandbox/mux-proxy.test.ts @ 0bbebed.
+// Ported from sandbox-runtime test/sandbox/mux-proxy.test.ts @ 18a8172.
 // ignore_for_file: no_leading_underscores_for_local_identifiers
 library;
 
@@ -267,6 +267,28 @@ void main() {
         if (address is String) expect(existsSync(address), isTrue);
         mux.removeBackendSocketSync();
         if (address is String) expect(existsSync(address), isFalse);
+      },
+    );
+  });
+
+  group('mux-proxy httpBackendOnTcp', () {
+    test(
+      'has the HTTP backend listen on a port, not on a socket file',
+      () async {
+        final httpServer = http.createServer();
+        final mux = createMuxProxyServer(
+          MuxProxyOptions(
+            httpServer: httpServer,
+            handleSocksConnection: (sock) => sock.destroy(),
+            httpBackendOnTcp: true,
+          ),
+        );
+        final port = await mux.listenHttpBackend();
+        final address = httpServer.address();
+        expect(address, isA<NodeAddress>());
+        expect((address as NodeAddress).address, '127.0.0.1');
+        expect(address.port, port);
+        await mux.close();
       },
     );
   });

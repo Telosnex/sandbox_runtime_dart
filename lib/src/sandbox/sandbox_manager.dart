@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime src/sandbox/sandbox-manager.ts @ 0bbebed.
+// Ported from sandbox-runtime src/sandbox/sandbox-manager.ts @ 18a8172.
 // ignore_for_file: non_constant_identifier_names, constant_identifier_names
 // ignore_for_file: doc_directive_unknown, slash_for_doc_comments, curly_braces_in_flow_control_structures, unnecessary_nullable_for_final_variable_declarations, unintended_html_in_doc_comment, prefer_function_declarations_over_variables
 
@@ -36,6 +36,8 @@ import 'domain_pattern.dart'
 import 'emitted_connection.dart' show ByteBudget, assertTlsTerminationSupported;
 import 'generate_seccomp_filter.dart' show getApplySeccompBinaryPathAsync;
 import 'http_proxy.dart' show HttpProxyServerOptions, createHttpProxyServer;
+import 'network_rules.dart'
+    show hasNetworkRules, judgeConnection, refusalOfRequest;
 import '../node/http.dart' as http;
 import '../node/stream.dart' as stream;
 import 'java_proxy_agent.dart' show getJavaProxyAgentJarPathAsync;
@@ -88,7 +90,8 @@ import 'path_entries.dart'
         withOtherReadings,
         writeRootsOf;
 import 'read_deny_glob.dart' show expandReadDenyGlobLinuxSteps;
-import 'request_filter.dart' show FilterRequestCallback, MutateForwardedHeaders;
+import 'request_filter.dart'
+    show FilterRequestCallback, MutateForwardedHeaders, RequestDecision;
 import 'resolved_address_guard.dart'
     show
         ResolvedAddressDeniedError,
@@ -743,12 +746,45 @@ String _deniedDomainReason(String entry) {
   return (own ? reasons[entry] : null) ?? 'host is on the deny list';
 }
 
+/** Whether the running proxy was given a request filter, which it takes only at its start. */
+bool _proxyFiltersRequests = false;
+
+/// Dart: a String (the refusal), `true`, or null for `undefined`.
+Future<Object?> _judgeConnectionByRules(
+  String host,
+  int port,
+  bool isTunnel,
+) async {
+  final config = _config;
+  if (config == null || !hasNetworkRules(config.network)) return null;
+  final isRead =
+      _proxyFiltersRequests &&
+      _mitmCA != null &&
+      _shouldTerminateTLSForHost(host);
+  try {
+    final answer = await judgeConnection(
+      config.network,
+      canonicalizeHost(host) ?? host,
+      port,
+      !isRead
+          ? 'unread'
+          : isTunnel
+          ? 'tunnel'
+          : 'read',
+    );
+    return answer is String ? sanitizeDenialReason(answer) : answer;
+  } catch (_) {
+    return 'permission prompt failed';
+  }
+}
+
 Future<bool> _filterNetworkRequest(
   int port,
   String host,
   SandboxAskCallback? sandboxAskCallback, [
   String? encodedCommand,
   void Function(String reason)? explain,
+  bool isTunnel = false,
 ]) async {
   bool denied(String reason) {
     _recordOutboundDeny(host, port, reason, encodedCommand);
@@ -792,6 +828,9 @@ Future<bool> _filterNetworkRequest(
     }
   }
 
+  final byRules = await _judgeConnectionByRules(host, port, isTunnel);
+  if (byRules is String) return denied(byRules);
+
   // Check allowed domains
   for (final allowedDomain in config.network.allowedDomains) {
     if (matchesDomainPatternWithPort(canonicalHost, port, allowedDomain)) {
@@ -799,6 +838,8 @@ Future<bool> _filterNetworkRequest(
       return true;
     }
   }
+
+  if (byRules == true) return true;
 
   // strictAllowlist makes the configured allowlist deterministic enforcement:
   // neither a per-command allow list nor the callback below can widen it.
@@ -991,6 +1032,7 @@ class _HttpProxyServerOptions implements HttpProxyServerOptions {
     this.plaintextHeaderSet,
     this.stripResponseHeaders,
     this.refuseOpaqueTunnels,
+    this.refuseTunnel,
     this.requireHostMatch,
     this.ambiguousRequestTarget,
     this.onFilterRequestDenied,
@@ -1036,6 +1078,9 @@ class _HttpProxyServerOptions implements HttpProxyServerOptions {
   final List<String>? stripResponseHeaders;
   @override
   final bool? refuseOpaqueTunnels;
+  @override
+  final Future<bool> Function(int port, String host, [String? encodedCommand])?
+  refuseTunnel;
   @override
   final bool? requireHostMatch;
   @override
@@ -1135,6 +1180,10 @@ Future<int> _startMuxProxyServer(
 ) async {
   final injectCredentials = _buildCredentialInjector();
   final injectBodyCredentials = _buildBodyCredentialInjector();
+  final filterRequest = _config?.network.filterRequest;
+  _proxyFiltersRequests =
+      filterRequest != null ||
+      (_config != null && hasNetworkRules(_config!.network));
   _httpProxyServer = createHttpProxyServer(
     _HttpProxyServerOptions(
       filterFn: (port, host, socket, [encodedCommand, explain]) =>
@@ -1149,7 +1198,31 @@ Future<int> _startMuxProxyServer(
       mitmCA: _mitmCA,
       // Dart: upstream's function takes the host alone; the port is not used.
       shouldTerminateTLS: (host, _) => _shouldTerminateTLSForHost(host),
-      filterRequest: _config?.network.filterRequest,
+      // The rules come last, so that no yes is spent on a request that is refused anyway.
+      filterRequest: _proxyFiltersRequests
+          ? (request, [info]) async {
+              final decision =
+                  (await filterRequest?.call(request, info)) ??
+                  RequestDecision(
+                    action: filterRequest != null ? 'deny' : 'allow',
+                  );
+              final config = _config;
+              final reason = decision.action != 'allow'
+                  ? null
+                  : config != null
+                  ? await refusalOfRequest(config.network, request, info)
+                  : 'sandbox policy unavailable';
+              return reason == null
+                  ? decision
+                  : RequestDecision(action: 'deny', reason: reason);
+            }
+          : null,
+      refuseTunnel: (port, host, [encodedCommand]) async {
+        final byRules = await _judgeConnectionByRules(host, port, true);
+        if (byRules is! String) return false;
+        _recordOutboundDeny(host, port, byRules, encodedCommand);
+        return true;
+      },
       plaintextHeaderSet: _config?.network.allowPlaintextHeaderSet,
       stripResponseHeaders: _config?.network.stripResponseHeaders,
       refuseOpaqueTunnels: _config?.network.refuseOpaqueTunnels,
@@ -1188,8 +1261,14 @@ Future<int> _startMuxProxyServer(
 
   _socksProxyServer = createSocksProxyServer(
     _SocksProxyServerOptions(
-      filterFn: (port, host, [encodedCommand]) =>
-          _filterNetworkRequest(port, host, sandboxAskCallback, encodedCommand),
+      filterFn: (port, host, [encodedCommand]) => _filterNetworkRequest(
+        port,
+        host,
+        sandboxAskCallback,
+        encodedCommand,
+        null,
+        true,
+      ),
       getMitmSocketPath: _getMitmSocketPath,
       parentProxy: _parentProxy,
       lookupFor: _directLookup,
@@ -1227,6 +1306,7 @@ Future<int> _startMuxProxyServer(
       httpServer: _httpProxyServer!,
       handleSocksConnection: (s) => _socksProxyServer!.handleConnection(s),
       httpBackendPortRange: portRange,
+      httpBackendOnTcp: _allowsByDefault(),
     ),
   );
 
@@ -1573,7 +1653,8 @@ Future<void> _initializeSteps(
           // filesystem.disabled reaches the wrapper as `writeConfig ===
           // undefined`, which skips every bind and the built-in denies with
           // them, so the monitor must not judge by them either.
-          ...(_config!.filesystem.disabled == true
+          ...(_config!.filesystem.disabled == true ||
+                  monitoredWrites.allowByDefault == true
               ? const <String>[]
               : linuxGetCwdMandatoryDenyPaths(_getAllowGitConfig())),
         ],
@@ -2154,7 +2235,7 @@ _checkDependenciesCommon([RipgrepConfig? ripgrepConfig]) {
   }
 
   // The library itself writable from inside the sandbox: see own-files.ts.
-  if (_config?.filesystem.disabled != true) {
+  if (_config?.filesystem.disabled != true && !_opensWrites()) {
     try {
       final writes = _getFsWriteConfig();
       final ownInstall = ownInstallWarning(
@@ -2583,6 +2664,28 @@ FsReadRestrictionConfig _getFsReadConfig() {
   );
 }
 
+/** A config that the schema would refuse gets the full sandbox. */
+bool _allowsByDefault() {
+  return _config?.default_ == 'allow' &&
+      _config!.network.default_ == 'deny' &&
+      getPlatform() == 'macos';
+}
+
+/** A per-call filesystem override opens writes only if it says so itself. */
+bool _opensWrites([FilesystemConfig? perCall]) {
+  final filesystem = perCall ?? _config?.filesystem;
+  final inherited = perCall == null && _allowsByDefault() ? 'allow' : 'deny';
+  return filesystem?.disabled != false &&
+      (filesystem?.default_ ?? inherited) == 'allow' &&
+      getPlatform() != 'windows';
+}
+
+/// Upstream's `OPEN_WRITES = { allowOnly: ['/'], allowByDefault: true }`,
+/// spread over a write config last.
+FsWriteRestrictionConfig _OPEN_WRITES(FsWriteRestrictionConfig config) => config
+  ..allowOnly = ['/']
+  ..allowByDefault = true;
+
 FsWriteRestrictionConfig _getFsWriteConfig() {
   final config = _config;
   if (config == null) {
@@ -2612,12 +2715,13 @@ FsWriteRestrictionConfig _getFsWriteConfig() {
     config.filesystem.allowWrite,
     config.filesystem.denyWrite,
   );
-  return FsWriteRestrictionConfig(
+  final writes = FsWriteRestrictionConfig(
     allowOnly: allowOnly,
     denyWithinAllow: denyPaths,
     literalAllowOnly: literals['literalAllowOnly'],
     literalDenyWithinAllow: literals['literalDenyWithinAllow'],
   );
+  return _opensWrites() ? _OPEN_WRITES(writes) : writes;
 }
 
 /**
@@ -2927,6 +3031,8 @@ class WrapWithSandboxOptions {
 
 /// TS `Partial<SandboxRuntimeConfig>`: every field of [SandboxRuntimeConfig], all optional.
 class PartialSandboxRuntimeConfig {
+  /// Dart: the key `default`, a reserved word.
+  final String? default_;
   final NetworkConfig? network;
   final FilesystemConfig? filesystem;
 
@@ -2973,6 +3079,7 @@ class PartialSandboxRuntimeConfig {
   final bool? directNetwork;
 
   const PartialSandboxRuntimeConfig({
+    this.default_,
     this.network,
     this.filesystem,
     // TELOSNEX DEVIATION: Accept these options only in per-command policy.
@@ -3254,8 +3361,9 @@ Future<String> _wrapWithSandboxOnce(
       // TELOSNEX DEVIATION: Carry the per-command roots with the write policy.
       mandatoryDenyRoots: customConfig?.mandatoryDenyRoots,
     );
+    if (_opensWrites(customConfig?.filesystem)) _OPEN_WRITES(writeConfig);
     // For a caller that never reads checkDependencies(), the CLI among them.
-    if (!_ownInstallLogged) {
+    if (!_ownInstallLogged && writeConfig.allowByDefault != true) {
       _ownInstallLogged = true;
       try {
         final ownInstall = ownInstallWarning(
@@ -3433,6 +3541,7 @@ Future<String> _wrapWithSandboxOnce(
           allowUnixSockets: _getAllowUnixSockets(),
           allowAllUnixSockets: _getAllowAllUnixSockets(),
           allowLocalBinding: _getAllowLocalBinding(),
+          allowLocalPorts: _config?.network.allowLocalPorts,
           allowMachLookup: _getAllowMachLookup(),
           ignoreViolations: _getIgnoreViolations(),
           allowPty: allowPty,
@@ -3440,6 +3549,7 @@ Future<String> _wrapWithSandboxOnce(
           gitSafeDirectories: gitSafeDirectories,
           enableWeakerNetworkIsolation: _getEnableWeakerNetworkIsolation(),
           allowAppleEvents: _getAllowAppleEvents(),
+          allowByDefault: _allowsByDefault(),
           binShell: binShell,
           // TELOSNEX DEVIATION: Give the wrapper the command's TMPDIR choice.
           temporaryDirectory: temporaryDirectory,
@@ -4015,7 +4125,7 @@ void _updateConfig(SandboxRuntimeConfig newConfig) {
     deniedResolvedAddresses: newConfig.network.deniedResolvedAddresses,
   );
   // Deep clone the config to avoid mutations. structuredClone cannot clone
-  // functions, so pull filterRequest out, clone the rest, and put it back —
+  // functions, so pull the callbacks out, clone the rest, and put them back —
   // a function reference is immutable in the sense that matters here.
   // Dart: functions pass through structuredClone by reference.
   _config = structuredClone(newConfig);

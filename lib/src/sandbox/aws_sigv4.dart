@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime src/sandbox/aws-sigv4.ts @ 0bbebed.
+// Ported from sandbox-runtime src/sandbox/aws-sigv4.ts @ 18a8172.
 // ignore_for_file: constant_identifier_names, dangling_library_doc_comments, slash_for_doc_comments
 
 import 'dart:typed_data';

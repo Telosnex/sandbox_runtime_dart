@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime test/sandbox/macos-pty.test.ts @ 0bbebed.
+// Ported from sandbox-runtime test/sandbox/macos-pty.test.ts @ 18a8172.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';

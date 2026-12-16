@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime src/sandbox/macos-sandbox-utils.ts @ 0bbebed.
+// Ported from sandbox-runtime src/sandbox/macos-sandbox-utils.ts @ 18a8172.
 // ignore_for_file: prefer_adjacent_string_concatenation
 // ignore_for_file: constant_identifier_names, dangling_library_doc_comments
 // ignore_for_file: doc_directive_unknown, slash_for_doc_comments, curly_braces_in_flow_control_structures
@@ -10,12 +10,14 @@ import 'dart:math' as math;
 import 'package:path/path.dart' as path;
 
 import '../node/child_process.dart';
-import '../node/errno.dart' show errorMessage;
+import '../node/errno.dart' show NodeError, errorMessage;
+import '../node/fs.dart' as fs;
 import '../node/process.dart' as process;
 import '../utils/debug.dart';
 import '../utils/shell_quote.dart';
 import '../utils/which.dart';
 import 'java_proxy_agent.dart';
+import 'linux_sandbox_utils.dart' show resolveSymlinkedDenyPath;
 import 'path_entries.dart' show PathListKind, literalReadings;
 import 'sandbox_config.dart' show IgnoreViolationsConfig;
 import 'credential_mask_files.dart' show MaskedFileBind;
@@ -54,6 +56,7 @@ class MacOSSandboxParams {
   List<String>? allowUnixSockets;
   bool? allowAllUnixSockets;
   bool? allowLocalBinding;
+  List<int>? allowLocalPorts;
   List<String>? allowMachLookup;
   FsReadRestrictionConfig? readConfig;
   FsWriteRestrictionConfig? writeConfig;
@@ -89,6 +92,7 @@ class MacOSSandboxParams {
   List<String>? gitSafeDirectories;
   bool? enableWeakerNetworkIsolation;
   bool? allowAppleEvents;
+  bool? allowByDefault;
   String? binShell;
 
   // TELOSNEX DEVIATION: Per-command TMPDIR and control of the legacy fallback.
@@ -109,6 +113,7 @@ class MacOSSandboxParams {
     this.allowUnixSockets,
     this.allowAllUnixSockets,
     this.allowLocalBinding,
+    this.allowLocalPorts,
     this.allowMachLookup,
     required this.readConfig,
     required this.writeConfig,
@@ -122,6 +127,7 @@ class MacOSSandboxParams {
     this.gitSafeDirectories,
     this.enableWeakerNetworkIsolation,
     this.allowAppleEvents,
+    this.allowByDefault,
     this.binShell,
     // TELOSNEX DEVIATION: Accept the command's choice from the manager.
     this.temporaryDirectory,
@@ -199,6 +205,9 @@ typedef SandboxViolationCallback =
 
 final String _sessionSuffix =
     '_${math.Random().nextInt(1 << 32).toRadixString(36)}_SBX';
+
+/** TMPDIR of commands under allowByDefault, where they may have Unix sockets. */
+String? _ownFolder;
 
 ///
 /// Generate a unique log tag for sandbox monitoring
@@ -328,6 +337,16 @@ _GlobPathEntry _anchoredGlobEntry(String anchor, String pattern) =>
 PathEntry _toPathEntry(String pathPattern) => containsGlobChars(pathPattern)
     ? _GlobPathEntry(normalizePathForSandbox(pathPattern))
     : _LiteralPathEntry(normalizePathForSandbox(pathPattern, literal: true));
+
+/** macOS judges a write by the real path: of what a link leads to, or of the link's own place. */
+List<String> _realSpellingsOf(String literalPath) {
+  String resolved(String p) => resolveSymlinkedDenyPath(p) ?? p;
+  return {
+    literalPath,
+    resolved(literalPath),
+    nameLocation(literalPath, resolved),
+  }.toList();
+}
 
 ///
 /// A path the library itself produced: joined onto the cwd, or resolved to
@@ -1018,14 +1037,26 @@ List<String> _generateWriteRules(
     ...(config.literalDenyWithinAllow ?? const <String>[]).map(
       _toLiteralPathEntry,
     ),
+    if (config.allowByDefault == true)
+      ...const <PathEntry>[]
     // TELOSNEX DEVIATION: Feed explicit-root entries into the same deny/pin rules.
-    if (mandatoryDenyRoots == null)
+    else if (mandatoryDenyRoots == null)
       ...macGetMandatoryDenyEntries(allowGitConfig)
     else
       for (final root in mandatoryDenyRoots)
         ..._macGetRootMandatoryDenyEntries(root, allowGitConfig),
   ];
   denyEntries.addAll(_alsoReadAs(config.denyWithinAllow, 'deny'));
+  // Every link leads somewhere writable.
+  if (config.allowByDefault == true) {
+    denyEntries.addAll(
+      denyEntries
+          .where((entry) => !entry.glob)
+          .expand((entry) => _realSpellingsOf(entry.path))
+          .map(_toLiteralPathEntry)
+          .toList(),
+    );
+  }
   final grouped = _groupLiteralDenyPaths(denyEntries);
   final groups = grouped.groups;
   final ungrouped = grouped.rest;
@@ -1074,16 +1105,27 @@ String _generateSandboxProfile({
   List<String>? allowUnixSockets,
   bool? allowAllUnixSockets,
   bool? allowLocalBinding,
+  List<int> allowLocalPorts = const [],
   List<String>? allowMachLookup,
   bool? allowPty,
   bool allowGitConfig = false,
   bool enableWeakerNetworkIsolation = false,
   bool allowAppleEvents = false,
+  bool allowByDefault = false,
   required String logTag,
 }) {
   final profile = <String>[
     '(version 1)',
-    '(deny default (with message "$logTag"))',
+    ...(allowByDefault
+        ? [
+            '(allow default)',
+            // A command could reach other hosts by any of these, some through
+            // programs outside the sandbox.
+            '(deny appleevent-send file-mount job-creation lsopen mach-lookup mach-priv-task-port mach-task-name network* process-info-setcontrol signal system-socket (with message "$logTag"))',
+            // Raw packets.
+            '(deny file-ioctl (regex #"^/dev/bpf") (with message "$logTag"))',
+          ]
+        : ['(deny default (with message "$logTag"))']),
     '',
     '; LogTag: $logTag',
     '',
@@ -1091,6 +1133,15 @@ String _generateSandboxProfile({
     '; Process permissions',
     '(allow process-exec)',
     '(allow process-fork)',
+    ...(allowByDefault
+        ? [
+            // ps is setuid, and macOS does not run those in a sandbox.
+            '(allow process-exec* (literal "/bin/ps") (with no-sandbox))',
+            // Only asks whether a process runs. Language servers exit when
+            // their parent seems not to.
+            '(allow signal (signal-number 0))',
+          ]
+        : <String>[]),
     '(allow process-info* (target same-sandbox))',
     '(allow signal (target same-sandbox))',
     '(allow mach-priv-task-port (target same-sandbox))',
@@ -1302,6 +1353,9 @@ String _generateSandboxProfile({
       profile.add('(allow network-inbound (local ip "*:*"))');
       profile.add('(allow network-outbound (remote ip "localhost:*"))');
     }
+    for (final port in allowLocalPorts) {
+      profile.add('(allow network-outbound (remote ip "localhost:$port"))');
+    }
     // Unix domain sockets for local IPC (SSH agent, Docker, Gradle, etc.)
     // Three separate operations must be allowed:
     // 1. system-socket: socket(AF_UNIX, ...) syscall — creates the socket fd (no path context)
@@ -1324,12 +1378,16 @@ String _generateSandboxProfile({
       // Allow specific Unix socket paths
       for (final socketPath in allowUnixSockets) {
         final normalizedPath = normalizePathForSandbox(socketPath);
+        // For sockets alone: macOS refuses to link a file into a folder that
+        // allows more for it, and commands link files into TMPDIR.
+        if (allowByDefault) profile.add('(with-filter (vnode-type SOCKET)');
         profile.add(
           '(allow network-bind (local unix-socket (subpath ${_escapePath(normalizedPath)})))',
         );
         profile.add(
           '(allow network-outbound (remote unix-socket (subpath ${_escapePath(normalizedPath)})))',
         );
+        if (allowByDefault) profile.add(')');
       }
     }
     // If both allowAllUnixSockets and allowUnixSockets are false/undefined/empty, Unix sockets are blocked by default
@@ -1409,6 +1467,17 @@ String _generateSandboxProfile({
       ')',
     ]);
   }
+
+  if (allowByDefault) {
+    profile.addAll([
+      // The user's tmux runs what it is sent outside the sandbox. Its socket
+      // must not be moved to where a command may connect.
+      '(deny file-write-unlink (regex #"^/private/tmp/tmux-[0-9]+(/|\$)") (with message "$logTag"))',
+      // Typing into the user's terminal. Last, so nothing above allows it again.
+      "(if (defined? 'TIOCSTI) (deny file-ioctl (ioctl-command TIOCSTI) (with message \"$logTag\")))",
+    ]);
+  }
+
   return profile.join('\n');
 }
 
@@ -1416,6 +1485,23 @@ String _generateSandboxProfile({
 /// Escape path for sandbox profile using JSON.stringify for proper escaping
 ///
 String _escapePath(String pathStr) => jsonEncode(pathStr);
+
+String _ensureOwnFolder() {
+  // Not existsSync, which would follow a link that a command put there.
+  // lstatSync({throwIfNoEntry: false}): only a missing entry is undefined.
+  fs.Stats? stats;
+  if (_ownFolder != null) {
+    try {
+      stats = fs.lstatSync(_ownFolder!);
+    } on NodeError catch (err) {
+      if (err.code != 'ENOENT') rethrow;
+    }
+  }
+  if (_ownFolder == null || stats?.isDirectory() != true) {
+    _ownFolder = fs.mkdtempSync('/private/tmp/srt-');
+  }
+  return _ownFolder!;
+}
 
 ///
 /// Wrap command with macOS sandbox
@@ -1432,6 +1518,7 @@ String wrapCommandWithSandboxMacOS(MacOSSandboxParams params) {
   final allowUnixSockets = params.allowUnixSockets;
   final allowAllUnixSockets = params.allowAllUnixSockets;
   final allowLocalBinding = params.allowLocalBinding;
+  final allowLocalPorts = params.allowLocalPorts;
   final allowMachLookup = params.allowMachLookup;
   final readConfig = params.readConfig;
   final writeConfig = params.writeConfig;
@@ -1445,6 +1532,7 @@ String wrapCommandWithSandboxMacOS(MacOSSandboxParams params) {
   final enableWeakerNetworkIsolation =
       params.enableWeakerNetworkIsolation ?? false;
   final allowAppleEvents = params.allowAppleEvents ?? false;
+  final allowByDefault = params.allowByDefault;
   final binShell = params.binShell;
   // TELOSNEX DEVIATION: Use a private TMPDIR independent of proxying.
   final temporaryDirectory = params.temporaryDirectory;
@@ -1508,6 +1596,15 @@ String wrapCommandWithSandboxMacOS(MacOSSandboxParams params) {
   // executed string differs from the one violations are looked up by.
   final attributionCommand = attributionKeyFor(command, commandId);
   final logTag = _generateLogTag(attributionCommand);
+
+  // With ps, a command could read what its own environment hides.
+  final tempFolder =
+      allowByDefault == true &&
+          (writeConfig == null || writeConfig.allowByDefault == true) &&
+          !hasEnvRestrictions
+      ? _ensureOwnFolder()
+      : null;
+
   final profile = _generateSandboxProfile(
     readConfig: readConfig,
     libraryDenyEntries: libraryDenyEntries,
@@ -1517,14 +1614,25 @@ String wrapCommandWithSandboxMacOS(MacOSSandboxParams params) {
     needsNetworkRestriction: needsNetworkRestriction,
     // TELOSNEX DEVIATION: Pass through direct IP mode to the profile.
     directNetwork: params.directNetwork,
-    allowUnixSockets: allowUnixSockets,
+    allowUnixSockets: tempFolder != null
+        ? [...(allowUnixSockets ?? const <String>[]), tempFolder]
+        : allowUnixSockets,
     allowAllUnixSockets: allowAllUnixSockets,
     allowLocalBinding: allowLocalBinding,
-    allowMachLookup: allowMachLookup,
+    allowLocalPorts: allowLocalPorts ?? const [],
+    allowMachLookup: tempFolder != null
+        ? [
+            ...(allowMachLookup ?? const <String>[]),
+            // Folder watching and the process list.
+            'com.apple.FSEvents',
+            'com.apple.sysmond',
+          ]
+        : allowMachLookup,
     allowPty: allowPty,
     allowGitConfig: allowGitConfig,
     enableWeakerNetworkIsolation: enableWeakerNetworkIsolation,
     allowAppleEvents: allowAppleEvents,
+    allowByDefault: tempFolder != null,
     logTag: logTag,
   );
 
@@ -1537,10 +1645,21 @@ String wrapCommandWithSandboxMacOS(MacOSSandboxParams params) {
     // TELOSNEX DEVIATION: Don't set the legacy shared TMPDIR when opted out
     // or when the command has its own temp directory.
     writeConfig == null ||
+        writeConfig.allowByDefault == true ||
         params.skipDefaultTmpdir == true ||
         temporaryDirectory != null,
     encodeSandboxedCommand(attributionCommand),
   );
+  if (tempFolder != null) {
+    // tmux then starts a server in the sandbox and cannot reach the user's.
+    proxyEnvArgs.addAll([
+      'TMPDIR=$tempFolder',
+      'TMUX=',
+      'TMUX_TMPDIR=$tempFolder',
+      // Node's fetch reads the proxy variables only with this set.
+      'NODE_USE_ENV_PROXY=1',
+    ]);
+  }
   // TELOSNEX DEVIATION: The explicit TMPDIR takes precedence over proxy defaults
   // and credential env overlays, just as the upstream TMPDIR did.
   if (temporaryDirectory != null)
@@ -1566,6 +1685,7 @@ String wrapCommandWithSandboxMacOS(MacOSSandboxParams params) {
   final loopbackReachable =
       needsNetworkRestriction &&
       (allowLocalBinding == true ||
+          (allowLocalPorts?.length ?? 0) > 0 ||
           httpProxyPort != null ||
           socksProxyPort != null);
   final javaToolOptions = buildJavaToolOptions(
@@ -1611,7 +1731,8 @@ String wrapCommandWithSandboxMacOS(MacOSSandboxParams params) {
   // Use `env` command to set environment variables - each VAR=value is a separate
   // argument that quote() escapes properly, avoiding shell quoting issues
   final wrappedCommand = quote([
-    'env',
+    // By path where commands can write to every folder on PATH.
+    allowByDefault == true ? '/usr/bin/env' : 'env',
     ...unsetEnvArgs,
     ...setEnvArgs,
     ...proxyEnvArgs,
@@ -1627,7 +1748,17 @@ String wrapCommandWithSandboxMacOS(MacOSSandboxParams params) {
   logForDebugging(
     '[Sandbox macOS] Applied restrictions - network: ${(httpProxyPort ?? 0) != 0 || (socksProxyPort ?? 0) != 0}, read: $readSummary, write: $writeSummary',
   );
-  return wrappedCommand;
+
+  // Inside another such sandbox macOS refuses a second one and sandbox-exec
+  // exits with 71. The first one limits the command already.
+  return tempFolder != null && (process.env['SANDBOX_RUNTIME'] ?? '') != ''
+      ? quote([
+          '/bin/sh',
+          '-pc',
+          "/usr/bin/sandbox-exec -p '(version 1)(allow default)' /usr/bin/true 2>/dev/null; [ \$? = 71 ] && exec ${quote([shell, '-c', command])} \"\$@\"; exec $wrappedCommand \"\$@\"",
+          '/bin/sh',
+        ])
+      : wrappedCommand;
 }
 
 ///

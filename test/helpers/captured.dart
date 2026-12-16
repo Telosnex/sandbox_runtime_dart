@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime test/helpers/captured.ts @ 0bbebed.
+// Ported from sandbox-runtime test/helpers/captured.ts @ 18a8172.
 class Captured<T> {
   Captured() : value = null;
   T? value;

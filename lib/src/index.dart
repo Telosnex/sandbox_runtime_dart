@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime src/index.ts @ 0bbebed.
+// Ported from sandbox-runtime src/index.ts @ 18a8172.
 // Library exports
 export 'sandbox/sandbox_manager.dart'
     show SandboxManager, SandboxInitializeConflictError;
@@ -42,6 +42,34 @@ export 'sandbox/request_filter.dart'
         RequestDecision,
         RequestInfo,
         MutateForwardedHeaders;
+// Network rules on requests
+export 'sandbox/network_rules.dart'
+    show
+        hasNetworkRules,
+        hostOfRulePath,
+        isForWholeHost,
+        judgeConnection,
+        mustBeRead,
+        refusalOfRequest,
+        rulesOnHost,
+        verdictOnRequest,
+        HostRule,
+        HostRules,
+        NetworkGrant,
+        NetworkRestriction,
+        NetworkRuleLists,
+        NetworkRules,
+        RuleCallbacks,
+        RuleQuestion,
+        RuleVerdict,
+        // Dart: the classes that spell the union branches.
+        NetworkRuleEntry,
+        NetworkRuleUnless,
+        RuleQuestionHost,
+        RuleQuestionRequest,
+        RuleVerdictAllow,
+        RuleVerdictAsk,
+        RuleVerdictDeny;
 // Platform-specific utilities
 export 'sandbox/macos_sandbox_utils.dart' show SandboxViolationEvent;
 export 'sandbox/linux_sandbox_utils.dart'

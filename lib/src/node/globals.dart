@@ -1,5 +1,5 @@
 // JavaScript globals the port uses: parseInt, Number, Number.isInteger,
-// setTimeout, setInterval. No upstream counterpart; Node is the spec.
+// decodeURIComponent, setTimeout, setInterval. No upstream counterpart; Node is the spec.
 // ignore_for_file: non_constant_identifier_names
 import 'dart:async';
 
@@ -94,6 +94,77 @@ num Number(Object? value) {
     return d.toInt();
   }
   return d;
+}
+
+/// JS `decodeURIComponent(string)`. Throws [FormatException] where JS
+/// throws URIError: a `%` without two hex digits after it, or escapes that
+/// are not the UTF-8 of one code point (an overlong form or a surrogate
+/// included). Unlike `Uri.decodeComponent`, text that is not ASCII passes.
+String decodeURIComponent(String string) {
+  const malformed = FormatException('URI malformed');
+  final out = StringBuffer();
+  final length = string.length;
+  int hexDigit(int c) {
+    if (c >= 0x30 && c <= 0x39) return c - 0x30;
+    if (c >= 0x41 && c <= 0x46) return c - 0x37;
+    if (c >= 0x61 && c <= 0x66) return c - 0x57;
+    throw malformed;
+  }
+
+  int byteAt(int k) {
+    if (k + 2 >= length || string.codeUnitAt(k) != 0x25) throw malformed;
+    return hexDigit(string.codeUnitAt(k + 1)) * 16 +
+        hexDigit(string.codeUnitAt(k + 2));
+  }
+
+  var start = 0;
+  var k = 0;
+  while (k < length) {
+    if (string.codeUnitAt(k) != 0x25) {
+      k++;
+      continue;
+    }
+    out.write(string.substring(start, k));
+    final first = byteAt(k);
+    k += 3;
+    if (first < 0x80) {
+      out.writeCharCode(first);
+    } else {
+      final int n;
+      final int least;
+      var codePoint = 0;
+      if (first & 0xE0 == 0xC0) {
+        n = 2;
+        least = 0x80;
+        codePoint = first & 0x1F;
+      } else if (first & 0xF0 == 0xE0) {
+        n = 3;
+        least = 0x800;
+        codePoint = first & 0x0F;
+      } else if (first & 0xF8 == 0xF0) {
+        n = 4;
+        least = 0x10000;
+        codePoint = first & 0x07;
+      } else {
+        throw malformed;
+      }
+      for (var j = 1; j < n; j++) {
+        final next = byteAt(k);
+        if (next & 0xC0 != 0x80) throw malformed;
+        codePoint = (codePoint << 6) | (next & 0x3F);
+        k += 3;
+      }
+      if (codePoint < least ||
+          codePoint > 0x10FFFF ||
+          (codePoint >= 0xD800 && codePoint <= 0xDFFF)) {
+        throw malformed;
+      }
+      out.writeCharCode(codePoint);
+    }
+    start = k;
+  }
+  out.write(string.substring(start));
+  return out.toString();
 }
 
 /// JS `Number.isInteger(value)`.

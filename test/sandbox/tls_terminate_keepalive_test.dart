@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime test/sandbox/tls-terminate-keepalive.test.ts @ 0bbebed.
+// Ported from sandbox-runtime test/sandbox/tls-terminate-keepalive.test.ts @ 18a8172.
 // ignore_for_file: slash_for_doc_comments, prefer_function_declarations_over_variables
 library;
 
@@ -182,6 +182,9 @@ class _HttpProxyServerOptions implements HttpProxyServerOptions {
   List<String>? get stripResponseHeaders => null;
   @override
   bool? get refuseOpaqueTunnels => null;
+  @override
+  Future<bool> Function(int port, String host, [String? encodedCommand])?
+  get refuseTunnel => null;
   @override
   bool? get requireHostMatch => null;
   @override

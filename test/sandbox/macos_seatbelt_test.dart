@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime test/sandbox/macos-seatbelt.test.ts @ 0bbebed.
+// Ported from sandbox-runtime test/sandbox/macos-seatbelt.test.ts @ 18a8172.
 // ignore_for_file: constant_identifier_names, non_constant_identifier_names
 // ignore_for_file: slash_for_doc_comments
 

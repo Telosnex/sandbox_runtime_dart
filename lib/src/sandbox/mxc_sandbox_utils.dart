@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime src/sandbox/mxc-sandbox-utils.ts @ 0bbebed.
+// Ported from sandbox-runtime src/sandbox/mxc-sandbox-utils.ts @ 18a8172.
 // ignore_for_file: doc_directive_unknown, dangling_library_doc_comments, curly_braces_in_flow_control_structures, prefer_adjacent_string_concatenation, overridden_fields
 // ignore_for_file: constant_identifier_names, slash_for_doc_comments, unused_element
 /**

@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime src/sandbox/request-filter.ts @ 0bbebed.
+// Ported from sandbox-runtime src/sandbox/request-filter.ts @ 18a8172.
 // ignore_for_file: constant_identifier_names, dangling_library_doc_comments
 // ignore_for_file: non_constant_identifier_names, slash_for_doc_comments
 // ignore_for_file: unintended_html_in_doc_comment

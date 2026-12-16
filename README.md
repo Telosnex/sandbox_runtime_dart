@@ -1,6 +1,6 @@
 # sandbox_runtime
 
-Dart port of [Anthropic Sandbox Runtime](https://github.com/anthropics/sandbox-runtime), based on v0.0.83 (`0bbebed0aa9a8e628dc4df8bc30293550a1988eb`).
+Dart port of [Anthropic Sandbox Runtime](https://github.com/anthropics/sandbox-runtime), based on upstream main after v0.0.83 (`18a8172452da9067dabd9365139dd9209d15e347`).
 
 Provides filesystem and network restrictions for child processes. Import
 `package:sandbox_runtime/sandbox_runtime.dart` for the public API, or run
