@@ -39,7 +39,7 @@ jobs:
           ref: 18a8172452da9067dabd9365139dd9209d15e347
           path: .upstream
           persist-credentials: false
-      - uses: Telosnex/telosnex_ci_tools/actions/setup-flutter@cc3eff6ad357ebf4e3fdb069e2d44307e2dcc28d # v0.5.29
+      - uses: Telosnex/telosnex_ci_tools/actions/setup-flutter@87aa43207563577a487948df00ac33466705476e # v0.5.30
       - name: Linux sandbox prerequisites
         if: runner.os == 'Linux'
         run: |
@@ -87,7 +87,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: Telosnex/telosnex_ci_tools/actions/setup-flutter@cc3eff6ad357ebf4e3fdb069e2d44307e2dcc28d # v0.5.29
+      - uses: Telosnex/telosnex_ci_tools/actions/setup-flutter@87aa43207563577a487948df00ac33466705476e # v0.5.30
       - run: dart pub get
       # Real MXC integration belongs to the embedding application.
       - run: dart test test/config_to_json_test.dart test/config_validation_test.dart test/public_exports_test.dart test/sandbox/mxc_config_test.dart test/sandbox/mxc_test.dart -r expanded
