@@ -16,6 +16,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'abort.dart' as abort;
 import 'errno.dart';
 import 'events.dart';
 import 'fetch.dart';
@@ -2173,6 +2174,19 @@ void Function() finished(
     stream.removeListener('error', onerror);
     stream.removeListener('close', onclose);
   };
+}
+
+/// Node `stream.addAbortSignal(signal, stream)`: destroys [stream] with an
+/// AbortError when [signal] aborts, and returns it.
+T addAbortSignal<T extends NodeStream>(abort.AbortSignal signal, T stream) {
+  void onAbort() => stream.destroy(abort.AbortError());
+  if (signal.aborted) {
+    onAbort();
+    return stream;
+  }
+  signal.addEventListener('abort', onAbort, {'once': true});
+  stream.once('close', () => signal.removeEventListener('abort', onAbort));
+  return stream;
 }
 
 /// Node `stream.pipeline(...streams, callback)`, for Node streams: pipes

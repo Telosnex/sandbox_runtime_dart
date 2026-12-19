@@ -1,3 +1,16 @@
+## Unreleased
+
+Based on upstream v0.0.84 (`49abe53`).
+
+- `srt-proxy --parent-proxy <url>` and `--parent-proxy-token-file <path>`
+  (upstream #916). Every allowed TLS-terminated request goes through a
+  CONNECT tunnel to the parent proxy, with no direct fallback.
+- The Node shims now follow Node in more places:
+  - The HTTP server aborts a pending request when the client ends its side.
+  - A response with no length fails when its socket fails.
+  - `NODE_EXTRA_CA_CERTS` is added to the default trusted roots.
+  - `tls.connect` over a paused socket resumes it.
+
 ## 1.0.2
 
 - A child's stdout and stderr are read on the helper isolate that watches

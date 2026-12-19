@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime test/sandbox/request-rewriting.test.ts @ 18a8172.
+// Ported from sandbox-runtime test/sandbox/request-rewriting.test.ts @ 49abe53.
 // Dart: a Promise settles once; every `if (!x.isCompleted)` guard below stands for that.
 library;
 

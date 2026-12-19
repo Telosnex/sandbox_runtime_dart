@@ -1,9 +1,52 @@
 # Port worklog
 
 Upstream: https://github.com/anthropics/sandbox-runtime, checked out at
-`~/dev/sandbox-runtime`. Port baseline: main after v0.0.83, commit `18a8172` (synced 2026-12-16 from v0.0.83, `0bbebed`).
+`~/dev/sandbox-runtime`. Port baseline: v0.0.84, commit `49abe53` (synced 2026-12-19 from `18a8172`).
 
-## Sync to 18a8172 (2026-12-16)
+## Sync to 49abe53, v0.0.84 (2026-12-19)
+
+The port follows upstream `49abe53`, 3 commits after `18a8172` (#916 and the
+v0.0.84 release). Every header names `49abe53`.
+
+- New upstream files ported: `parent-tunnel.ts` and
+  `proxy-cli-parent.test.ts`. The other changes are in `proxy-cli`,
+  `proxy-only`, `http-proxy`, `tls-terminate-proxy`, `request-filter` and
+  `parent-proxy`.
+- `ParentTunnelAgent.createConnection` overrides a new Node-style
+  `http.Agent.createConnection`. The request dials through it. The Agent
+  sends nothing for a request that was destroyed while it waited, or on a
+  socket that opens after `destroy()`.
+- Bun only: `holdWritesUntilDrained` is not ported. `holdWriteErrorUntilRead`
+  sets `NodeSocket.holdWriteErrorUntilRead`. dart:io reports a failed write
+  on its stream and on `done` too, so the shim holds all three until 'end'.
+- After a tunnel error, the TLS socket over the carrier is ended when it has
+  read nothing for 10 ms. In Node, the error waits until the readable
+  lengths are 0. Here, bytes can also wait in the loopback bridge of
+  `tls.connect({socket})`, which no length counts.
+- Shims:
+  - `http`: The server aborts a request that waits for its response when the
+    client ends its side (Node `socketOnEnd`), also after `Connection:
+    close`. A response body with no length fails, instead of completing,
+    when its socket failed. Adds `ServerResponse.useChunkedEncodingByDefault`.
+  - `tls`: `NODE_EXTRA_CA_CERTS` is read once and added to the default
+    roots. `connect({socket})` resumes a paused socket, as Node's
+    `JSStreamSocket` does. The bridge drops what the TLS layer writes after
+    the socket under it closes, so that the TLS socket can close.
+    `NodeTlsIdentityError` is a `NodeError` (`ERR_TLS_CERT_ALTNAME_INVALID`).
+  - `net`: `setKeepAlive`.
+  - `stream`: `addAbortSignal`.
+  - `fs`: `constants.O_NONBLOCK`.
+- At the tunnel's 'end', an upload is also under way when the carrier holds
+  bytes or took some in the last 50 ms. On Linux, the kernel buffers can take
+  an upload that the parent no longer reads, so the tunnel's own queue can be
+  empty. If a no-length answer ends with its tunnel within 50 ms of a
+  request write and without a close_notify, it counts as cut short.
+- `proxy-cli-parent.test.ts` runs `bin/srt_proxy.dart`, or
+  `$SRT_TEST_PROXY`. `readAll` collects into a `StringBuffer`, because `+=`
+  copies the whole text, which made the 16 MiB test take 7 s instead of 2 s.
+  Four tests are skipped for the two gaps below.
+
+
 
 The port follows upstream `18a8172`, 7 commits after v0.0.83 (#899, #901,
 #902, #910). Every header names `18a8172`.
@@ -917,6 +960,7 @@ and replaces paired EventEmitter one-shot callbacks with the
 | `src/sandbox/sandbox-config.ts` | `lib/src/sandbox/sandbox_config.dart` | `test/config_validation_test.dart` | Ported; 151 config-validation cases pass, with hand-written typed validators |
 | `src/sandbox/domain-pattern.ts` | `lib/src/sandbox/domain_pattern.dart` | `test/sandbox/domain_pattern_test.dart` | Ported; all 16 direct tests pass |
 | `src/sandbox/parent-proxy.ts` | `lib/src/sandbox/parent_proxy.dart` | — | **Partial:** `stripBrackets` and `canonicalizeHost` ported; the rest are stubs (wave 0) |
+| `src/sandbox/parent-tunnel.ts` | `lib/src/sandbox/parent_tunnel.dart` | `test/proxy_cli_parent_test.dart` | Full; Bun-only `holdWritesUntilDrained` not ported (49abe53) |
 | `src/sandbox/request-filter.ts` | `lib/src/sandbox/request_filter.dart` | — | Stub (wave 0): full API |
 | `src/sandbox/sandbox-utils.ts` | `lib/src/sandbox/sandbox_utils.dart` | `test/sandbox/{sandbox_env_tmpdir_test,glob_walk_property_test}.dart` | Ported; 6 direct tests pass; no one-to-one utility suite exists upstream; Node shims `os.dart`, `buffer.dart`, `fs.dart` |
 | `src/sandbox/path-entries.ts` | `lib/src/sandbox/path_entries.dart` | — | Ported; `literal-path-entries.test.ts` waits on sandbox-manager and Linux/macOS wrapper modules |
@@ -953,6 +997,17 @@ and replaces paired EventEmitter one-shot callbacks with the
 | `src/sandbox/windows-sandbox-utils.ts` | `lib/src/sandbox/windows_sandbox_utils.dart` | — | Stub (wave 0): full API; permanent (Windows not ported), bodies throw UnsupportedError |
 
 ### Known port gaps
+
+- dart:io closes a socket on any error, a failed write included
+  (`_NativeSocket.reportError`). Input that it has not read by then is lost,
+  so `holdWriteErrorUntilRead` can hold the error but cannot keep that input.
+  The two tests 'a refused upload is answered, though the ... parent then
+  hangs up' are skipped.
+- dart:io sends no TLS close_notify (`RawSecureSocket.shutdown` only shuts
+  down the socket). Through a parent proxy, the end of an answer with no
+  length is then the end of the tunnel. An upload that the parent has not
+  read makes that end an error. The two tests 'a whole answer of no stated
+  length stays whole ...' are skipped.
 
 - `node/tls.dart` `connect`: dart:io checks the server name itself during the
   handshake and does not say which check failed. A custom

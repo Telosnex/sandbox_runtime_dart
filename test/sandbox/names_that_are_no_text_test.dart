@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime test/sandbox/names-that-are-no-text.test.ts @ 18a8172.
+// Ported from sandbox-runtime test/sandbox/names-that-are-no-text.test.ts @ 49abe53.
 // ignore_for_file: non_constant_identifier_names
 // ignore_for_file: slash_for_doc_comments, constant_identifier_names
 import 'dart:convert';

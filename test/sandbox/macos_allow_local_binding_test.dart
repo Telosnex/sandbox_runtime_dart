@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime test/sandbox/macos-allow-local-binding.test.ts @ 18a8172.
+// Ported from sandbox-runtime test/sandbox/macos-allow-local-binding.test.ts @ 49abe53.
 import 'dart:io';
 
 import 'package:test/test.dart';

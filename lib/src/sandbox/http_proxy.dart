@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime src/sandbox/http-proxy.ts @ 18a8172.
+// Ported from sandbox-runtime src/sandbox/http-proxy.ts @ 49abe53.
 // ignore_for_file: constant_identifier_names, dangling_library_doc_comments
 // ignore_for_file: slash_for_doc_comments, curly_braces_in_flow_control_structures
 // ignore_for_file: prefer_interpolation_to_compose_strings, non_constant_identifier_names
@@ -59,6 +59,7 @@ import 'body_substitution.dart'
     show prepareBodySubstitution, GetBodySubstitutions;
 import 'credential_aws_pairs.dart' show PlanSigv4;
 import 'parent_proxy.dart' show ResolvedParentProxy;
+import 'parent_tunnel.dart' show ParentTunnel;
 import 'resolved_address_guard.dart'
     show isResolvedAddressDenied, ResolvedAddressDeniedError;
 import 'parent_proxy.dart'
@@ -265,6 +266,13 @@ abstract interface class HttpProxyServerOptions {
   ResolvedParentProxy? get parentProxy;
 
   /**
+   * A proxy that carries the upstream leg of every TLS-terminated request.
+   * Requests sent without a CONNECT are then refused. With
+   * `refuseOpaqueTunnels`, that leaves no way around it.
+   */
+  ParentTunnel? get parentTunnel;
+
+  /**
    * Name resolution for DIRECT dials (opaque CONNECT tunnel, plain-HTTP
    * forward, TLS-terminated upstream leg), bound per destination port and
    * requesting command. The manager returns the resolved-address guard's
@@ -345,7 +353,8 @@ abstract interface class HttpProxyServerOptions {
    * `host_not_allowed` (the host allowlist), `misdirected` (a 421 from
    * requireHostMatch), `bad_request` (a request-target or request the
    * proxy cannot forward), `opaque_tunnel` (refuseOpaqueTunnels),
-   * `address_not_allowed` (a resolved-address refusal), and, for a
+   * `address_not_allowed` (a resolved-address refusal), `parent_refused`,
+   * `parent_unavailable` and `tunnel_required` (parentTunnel), and, for a
    * filterRequest deny, the decision's `mark` (`denied` when it has none).
    */
   String? get denyHeader;
@@ -889,6 +898,7 @@ http.NodeHttpServer createHttpProxyServer(HttpProxyServerOptions options) {
               port: port,
               upstreamCA: options.tlsTerminateUpstreamCA,
               lookup: lookup,
+              parentTunnel: options.parentTunnel,
               stripResponseHeaders: options.stripResponseHeaders,
               requireHostMatch: options.requireHostMatch,
               maxHeaderSize: options.maxHeaderSize,
@@ -1146,6 +1156,15 @@ http.NodeHttpServer createHttpProxyServer(HttpProxyServerOptions options) {
       // Client may have disconnected while we awaited the filter; bail now
       // rather than dialing an upstream nobody will read from.
       if (req.socket.destroyed) return;
+
+      if (options.parentTunnel != null) {
+        respondDenied(
+          res,
+          'only HTTPS, in a CONNECT tunnel, goes through the parent proxy',
+          markFor('tunnel_required'),
+        );
+        return;
+      }
 
       // Same rule as the CONNECT handler: everything after the allow
       // decision keys off the canonical spelling. The URL parser has
