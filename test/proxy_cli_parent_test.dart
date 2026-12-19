@@ -99,13 +99,14 @@ String head(String line, [String headers = 'Connection: close\r\n']) {
 }
 
 Future<String> readAll(Socket socket) {
-  var text = '';
+  // Dart: a StringBuffer, as `+=` copies the whole text each time (V8 does not).
+  final text = StringBuffer();
   socket.on(
     'data',
-    (Object chunk) => text += latin1.decode(chunk as List<int>),
+    (Object chunk) => text.write(latin1.decode(chunk as List<int>)),
   );
   final closed = Completer<String>();
-  socket.once('close', ([Object? _]) => closed.complete(text));
+  socket.once('close', ([Object? _]) => closed.complete(text.toString()));
   return closed.future;
 }
 

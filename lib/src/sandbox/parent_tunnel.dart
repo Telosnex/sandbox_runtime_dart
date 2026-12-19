@@ -158,8 +158,11 @@ class ParentTunnelAgent extends https.Agent {
         });
         // A parent that has stopped reading the upload would hold off 'close'.
         // This is an error, so that an answer it cut short does not look whole.
+        // Dart: the carrier counts too. It holds what the TLS layer has
+        // written and the tunnel has not taken yet, and an upload that flows
+        // into the kernel's buffers can leave the tunnel's own queue empty.
         tunnel.once('end', () {
-          if (tunnel.writableLength > 0) {
+          if (tunnel.writableLength + carrier.writableLength > 0) {
             tunnel.destroy(NodeError('closed mid-request', code: 'ECONNRESET'));
           }
         });

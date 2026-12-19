@@ -36,8 +36,13 @@ v0.0.84 release). Every header names `49abe53`.
   - `net`: `setKeepAlive`.
   - `stream`: `addAbortSignal`.
   - `fs`: `constants.O_NONBLOCK`.
+- At the tunnel's 'end', the carrier's `writableLength` counts as well as
+  the tunnel's. On Linux, the kernel buffers can take an upload that the
+  parent no longer reads, so the tunnel's own queue can be empty.
 - `proxy-cli-parent.test.ts` runs `bin/srt_proxy.dart`, or
-  `$SRT_TEST_PROXY`. Four tests are skipped for the two gaps below.
+  `$SRT_TEST_PROXY`. `readAll` collects into a `StringBuffer`, because `+=`
+  copies the whole text, which made the 16 MiB test take 7 s instead of 2 s.
+  Four tests are skipped for the two gaps below.
 
 
 
