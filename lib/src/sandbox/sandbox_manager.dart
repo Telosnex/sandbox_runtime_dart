@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime src/sandbox/sandbox-manager.ts @ 18a8172.
+// Ported from sandbox-runtime src/sandbox/sandbox-manager.ts @ 49abe53.
 // ignore_for_file: non_constant_identifier_names, constant_identifier_names
 // ignore_for_file: doc_directive_unknown, slash_for_doc_comments, curly_braces_in_flow_control_structures, unnecessary_nullable_for_final_variable_declarations, unintended_html_in_doc_comment, prefer_function_declarations_over_variables
 
@@ -69,6 +69,7 @@ import 'mitm_ca.dart'
 import 'mux_proxy.dart'
     show MuxProxyOptions, MuxProxyServer, createMuxProxyServer;
 import 'own_files.dart' show ownInstallWarning;
+import 'parent_tunnel.dart' show ParentTunnel;
 import 'parent_proxy.dart'
     show
         DirectLookup,
@@ -1118,6 +1119,8 @@ class _HttpProxyServerOptions implements HttpProxyServerOptions {
   int? get maxSigv4ResignBodyBytes => null;
   @override
   Object? get tlsTerminateUpstreamCA => null;
+  @override
+  ParentTunnel? get parentTunnel => null;
   @override
   int? get maxHeaderSize => null;
   @override

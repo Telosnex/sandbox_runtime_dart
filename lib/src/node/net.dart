@@ -323,6 +323,31 @@ class NodeSocket extends stream.Duplex {
   void Function()? _abortHandshake;
   Completer<void>? _writesSettled;
   bool? _noDelay;
+  int? _keepAliveDelay;
+
+  /// Dart: upstream replaces a socket's `_write` so that a failed write
+  /// waits for the socket's 'end' before it ends the socket
+  /// (parent-tunnel.ts `holdWriteErrorUntilRead`). dart:io also reports a
+  /// failed write on the socket's stream (EPIPE) and its `done`, so the
+  /// shim holds those as well while the socket is still readable.
+  bool holdWriteErrorUntilRead = false;
+  bool _writeErrorHeld = false;
+
+  /// True when [error] waits for 'end'; it then ends the socket there.
+  bool _holdWriteError(Object error, [void Function()? report]) {
+    if (!holdWriteErrorUntilRead || !readable || readableEnded) return false;
+    final first = !_writeErrorHeld;
+    _writeErrorHeld = true;
+    prependListener(
+      'end',
+      report ??
+          ([Object? _]) {
+            if (first) destroy(error);
+          },
+    );
+    return true;
+  }
+
   Timer? _timeoutTimer;
   int _timeoutMs = 0;
 
@@ -332,10 +357,15 @@ class NodeSocket extends stream.Duplex {
     if (_noDelay != null && socket.address.type != InternetAddressType.unix) {
       socket.setOption(SocketOption.tcpNoDelay, _noDelay!);
     }
+    if (_keepAliveDelay != null) _applyKeepAlive(socket, _keepAliveDelay!);
     _subscription = socket.listen(
       _received,
       onError: (Object error, StackTrace stack) {
-        destroy(socketError(error, 'read'));
+        final failure = socketError(error, 'read');
+        if (failure.code == 'EPIPE' && _holdWriteError(failure)) {
+          return;
+        }
+        destroy(failure);
       },
       onDone: () {
         _subscription = null;
@@ -350,7 +380,10 @@ class NodeSocket extends stream.Duplex {
     _reading = false;
     socket.done.then<void>(
       (_) {},
-      onError: (Object error) => destroy(socketError(error, 'write')),
+      onError: (Object error) {
+        final failure = socketError(error, 'write');
+        if (!_holdWriteError(failure)) destroy(failure);
+      },
     );
     final pending = List<void Function()>.of(_onAttach);
     _onAttach.clear();
@@ -433,8 +466,13 @@ class NodeSocket extends stream.Duplex {
       },
       onError: (Object error) {
         _inFlight -= n;
-        applyListener(callback, [socketError(error, 'write')]);
-        _settleWrites();
+        final failure = socketError(error, 'write');
+        void report([Object? _]) {
+          applyListener(callback, [failure]);
+          _settleWrites();
+        }
+
+        if (!_holdWriteError(failure, report)) report();
       },
     );
   }
@@ -1020,6 +1058,17 @@ class NodeSocket extends stream.Duplex {
     return this;
   }
 
+  /// Node `socket.setKeepAlive([enable][, initialDelay])`. [initialDelay]
+  /// is in milliseconds, rounded down to whole seconds, as in Node.
+  NodeSocket setKeepAlive([bool enable = false, int initialDelay = 0]) {
+    _keepAliveDelay = enable ? initialDelay : -1;
+    final socket = _socket;
+    if (!_handedOver && socket != null) {
+      _applyKeepAlive(socket, _keepAliveDelay!);
+    }
+    return this;
+  }
+
   /// As in Node, the idle timer also runs while the socket is connecting.
   NodeSocket setTimeout(int milliseconds, [Function? callback]) {
     _timeoutMs = milliseconds;
@@ -1342,6 +1391,31 @@ const _connectOptions = {
   'allowHalfOpen',
   'noDelay',
 };
+
+/// SO_KEEPALIVE, and for a delay of a second or more the idle time before the
+/// first probe (TCP_KEEPALIVE on macOS, TCP_KEEPIDLE on Linux).
+void _applyKeepAlive(Socket socket, int delayMs) {
+  if (socket.address.type == InternetAddressType.unix) return;
+  final sol = Platform.isMacOS ? 0xffff : 1;
+  final soKeepAlive = Platform.isMacOS ? 0x8 : 9;
+  try {
+    socket.setRawOption(
+      RawSocketOption.fromBool(sol, soKeepAlive, delayMs >= 0),
+    );
+    final seconds = delayMs ~/ 1000;
+    if (seconds > 0 && (Platform.isMacOS || Platform.isLinux)) {
+      socket.setRawOption(
+        RawSocketOption.fromInt(
+          RawSocketOption.levelTcp,
+          Platform.isMacOS ? 0x10 : 4,
+          seconds,
+        ),
+      );
+    }
+  } on Object {
+    // As in Node, a socket that refuses the option keeps working.
+  }
+}
 
 /// Node `net.connect` / `net.createConnection`. Forms: `connect(options[,
 /// listener])`, `connect(path[, listener])`, `connect(port[, host][,

@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime src/proxy-cli.ts @ 18a8172.
+// Ported from sandbox-runtime src/proxy-cli.ts @ 49abe53.
 // ignore_for_file: slash_for_doc_comments
 /**
  * `srt proxy` argument handling, shared by the `srt` CLI and the
@@ -13,10 +13,13 @@ import 'dart:convert';
 
 import 'node/commander.dart' show Command;
 import 'node/console.dart' as console;
-import 'node/errno.dart' show errorMessage;
+import 'node/errno.dart' show NodeException, errorMessage;
 import 'node/globals.dart';
 import 'node/net.dart' show NodeAddress, isIPv4, isIPv6;
 import 'node/process.dart' as process;
+import 'node/url.dart' show URL;
+import 'sandbox/parent_proxy.dart' show stripBrackets;
+import 'sandbox/parent_tunnel.dart' show ParentTunnel, readToken;
 import 'sandbox/proxy_only.dart'
     show
         ProxyListen,
@@ -87,6 +90,14 @@ Future<void> runProxyCli(List<String> argv) async {
       .option(
         '--plaintext-header-set',
         'let allow verdicts set headers on plain-HTTP requests (cleartext)',
+      )
+      .option(
+        '--parent-proxy <url>',
+        'send every allowed request through this HTTP or HTTPS proxy, and none directly',
+      )
+      .option(
+        '--parent-proxy-token-file <path>',
+        'read a bearer token for --parent-proxy from this regular file, for each connection',
       )
       .option('-d, --debug', 'enable debug logging')
       .option(
@@ -175,6 +186,11 @@ Future<void> runProxyCli(List<String> argv) async {
         stripResponseHeaders: (o['stripResponseHeader'] as List?)
             ?.cast<String>(),
         plaintextHeaderSet: o['plaintextHeaderSet'] == true,
+        parentTunnel: _parseParentTunnel(
+          o['parentProxy'] as String?,
+          o['parentProxyTokenFile'] as String?,
+          o['caFd'] is num,
+        ),
         onClosed: (why) {
           console.error('srt proxy: stopped ($why)');
           process.exit(why.startsWith('start failed') ? 1 : 0);
@@ -183,12 +199,59 @@ Future<void> runProxyCli(List<String> argv) async {
     );
     process.once('SIGTERM', () => p.close('SIGTERM'));
     await p.ready;
+    await _warnOfBadTokenFile(o['parentProxyTokenFile'] as String?);
     final a = listen is ProxyListenFd ? null : p.listener.address();
     console.error(
       'srt proxy: serving ${a != null && a is! String ? '${(a as NodeAddress).address}:${a.port}' : 'fd ${(listen as ProxyListenFd).fd}'}',
     );
   } catch (e) {
     fail(errorMessage(e));
+  }
+}
+
+ParentTunnel? _parseParentTunnel(
+  String? address,
+  String? tokenFile,
+  bool terminatesTls,
+) {
+  if (address == null && tokenFile == null) return null;
+  final bun = process.versions['bun'];
+  if (bun != null) {
+    // Dart: never Bun, so the version check has nothing to compare.
+    throw UnimplementedError('Bun only');
+  }
+  final url = address != null && URL.canParse(address) ? URL(address) : null;
+  // The address isn't quoted, since a rejected one may hold a password.
+  if (url == null ||
+      !RegExp(r'^https?:$').hasMatch(url.protocol) ||
+      url.href != '${url.origin}/') {
+    throw NodeException(
+      '--parent-proxy needs http://<host:port> or https://<host:port>, with no user or path',
+    );
+  }
+  if (tokenFile != null &&
+      url.protocol == 'http:' &&
+      !isLoopbackHost(stripBrackets(url.hostname))) {
+    throw NodeException(
+      '--parent-proxy-token-file needs an https or loopback --parent-proxy, so that the token is not sent in cleartext',
+    );
+  }
+  if (!terminatesTls) {
+    throw NodeException(
+      '--parent-proxy needs --ca-fd, since only requests in a terminated tunnel go through the parent',
+    );
+  }
+  return ParentTunnel(url: url, tokenFile: tokenFile);
+}
+
+/** Only a warning, since the host may write the file later. */
+Future<void> _warnOfBadTokenFile(String? path) async {
+  if (path == null) return;
+  // The path isn't quoted, since a host may pass the token itself by mistake.
+  try {
+    await readToken(path);
+  } catch (err) {
+    console.error('srt proxy: warning: ${errorMessage(err)}');
   }
 }
 

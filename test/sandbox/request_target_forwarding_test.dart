@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime test/sandbox/request-target-forwarding.test.ts @ 18a8172.
+// Ported from sandbox-runtime test/sandbox/request-target-forwarding.test.ts @ 49abe53.
 // ignore_for_file: curly_braces_in_flow_control_structures
 library;
 

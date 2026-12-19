@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime src/sandbox/credential-sentinel.ts @ 18a8172.
+// Ported from sandbox-runtime src/sandbox/credential-sentinel.ts @ 49abe53.
 // ignore_for_file: constant_identifier_names, dangling_library_doc_comments, slash_for_doc_comments
 
 import '../node/http.dart' show IncomingHttpHeaders;

@@ -302,6 +302,10 @@ class ServerResponse extends events.EventEmitter {
   bool _ended = false;
   int _bodyBytesWritten = 0;
 
+  /// Node `res.useChunkedEncodingByDefault`. When false, a body without a
+  /// length goes out as written, and the connection closes after it.
+  bool useChunkedEncodingByDefault = true;
+
   Future<void> get done => _done.future;
   bool get finished => writableFinished;
   bool get writable => !writableEnded && !destroyed;
@@ -533,7 +537,12 @@ class ServerResponse extends events.EventEmitter {
         'Content-Length and Transfer-Encoding cannot both be set',
       );
     }
-    _chunked = !_noBody && !hasLength && !hasTransfer;
+    _chunked =
+        useChunkedEncodingByDefault && !_noBody && !hasLength && !hasTransfer;
+    if (!_chunked && !_noBody && !hasLength && !hasTransfer) {
+      // Only the end of the connection can end such a body.
+      _headers['connection'] = const _HeaderValue('Connection', 'close');
+    }
     if (!_noBody &&
         hasTransfer &&
         getHeader(
@@ -682,8 +691,9 @@ class NodeHttpServer extends net.NodeServer {
             }
           }
           if (socket.destroyed) return;
-          await Future.wait(pendingResponses);
-          if (!socket.destroyed) socket.end();
+          // Node ends the socket at once: an aborted response must not hold
+          // it open, so that its 'close' tells the handler the client left.
+          if (socket.writable) socket.end();
           return;
         }
         _idleConnections.remove(socket);
@@ -801,6 +811,20 @@ class NodeHttpServer extends net.NodeServer {
         await _readMessageBody(reader, request, parsed.headers, parser: parser);
         if (request.headers['connection']?.toString().toLowerCase() ==
             'close') {
+          // Node's parser reads on after such a request, so a client that
+          // ends its side aborts a request still awaiting its response
+          // (socketOnEnd). What else it sends is dropped.
+          var answered = false;
+          final eof = () async {
+            while (!answered && await reader._byte() != null) {}
+          }();
+          await Future.any([response.done, eof]);
+          answered = true;
+          if (!response.writableEnded && !request.destroyed) {
+            request.destroy(NodeError('aborted', code: 'ECONNRESET'));
+            if (socket.writable) socket.end();
+            return;
+          }
           await response.done;
           socket.end();
           return;
@@ -939,17 +963,30 @@ class Agent {
   bool _destroyed = false;
   final Expando<void Function([Object?])> _idleDrops = Expando();
 
-  Future<_AgentLease> _acquire(
+  /// A socket for [key]: an idle one, or one from [create] once fewer than
+  /// [maxSockets] are in use. Null when [gone] says that the request was
+  /// destroyed while it waited, as Node takes it off the agent's queue.
+  Future<_AgentLease?> _acquire(
     String key,
-    Future<net.NodeSocket> Function() create,
-  ) async {
+    Future<net.NodeSocket> Function() create, [
+    bool Function()? gone,
+  ]) async {
     if (_destroyed) throw StateError('Agent is destroyed');
     while ((_inUse[key] ?? 0) >= (maxSockets < 1 ? 1 : maxSockets)) {
       final waiter = Completer<void>();
       (_waiting[key] ??= []).add(waiter);
       await waiter.future;
       if (_destroyed) throw StateError('Agent is destroyed');
+      if (gone?.call() == true) {
+        // Pass the turn on to the next request in the queue.
+        final waiters = _waiting[key];
+        if (waiters != null && waiters.isNotEmpty) {
+          waiters.removeAt(0).complete();
+        }
+        return null;
+      }
     }
+    if (gone?.call() == true) return null;
     _inUse[key] = (_inUse[key] ?? 0) + 1;
     void freeSlot() {
       final n = (_inUse[key] ?? 1) - 1;
@@ -981,6 +1018,11 @@ class Agent {
       }
       final reused = idle != null;
       final socket = reused ? idle : await create();
+      if (_destroyed) {
+        // Node: a destroyed agent does not keep a socket that opens late.
+        socket.destroy();
+        throw StateError('Agent is destroyed');
+      }
       _active.add(socket);
       return _AgentLease(socket, reused, () {
         _active.remove(socket);
@@ -1005,6 +1047,35 @@ class Agent {
       freeSlot();
       rethrow;
     }
+  }
+
+  /// Node `agent.createConnection(options)`: the socket for one request,
+  /// returned at once, still connecting. [options] holds the request's
+  /// `host`, `port`, `servername`, `lookup`, `ca`, `rejectUnauthorized` and
+  /// `checkServerIdentity`, and `socket`, a stream to run TLS over. A
+  /// subclass may override it. Dart: this Agent dials TLS when [secure] (an
+  /// https Agent) or the request is https, which `secure` in [options] says.
+  net.NodeSocket createConnection(Map<String, Object?> options) {
+    if (options['secure'] == true) {
+      return node_tls.connect({
+        'host': options['host'],
+        'port': options['port'],
+        'lookup': options['lookup'],
+        'servername': options['servername'] ?? '',
+        'ca': options['ca'] ?? ca,
+        'secureContext': securityContext,
+        'rejectUnauthorized': options['rejectUnauthorized'],
+        'checkServerIdentity':
+            options['checkServerIdentity'] as Function? ?? checkServerIdentity,
+        'ALPNProtocols': const ['http/1.1'],
+        'socket': options['socket'],
+      });
+    }
+    return net.connect({
+      'port': options['port'],
+      'host': options['host'],
+      'lookup': options['lookup'],
+    });
   }
 
   void destroy() {
@@ -1244,24 +1315,18 @@ class ClientRequest extends events.EventEmitter {
             'path': _agent.socketPath ?? _options['socketPath'] as String,
           });
           ready = 'connect';
-        } else if (secure) {
-          created = node_tls.connect({
+        } else {
+          created = _agent.createConnection({
             'host': host,
             'port': port,
             'lookup': lookup,
-            'servername': servername ?? '',
+            'servername': servername,
             'ca': ca,
-            'secureContext': _agent.securityContext,
             'rejectUnauthorized': _options['rejectUnauthorized'],
-            'checkServerIdentity':
-                _options['checkServerIdentity'] as Function? ??
-                _agent.checkServerIdentity,
-            'ALPNProtocols': const ['http/1.1'],
+            'checkServerIdentity': _options['checkServerIdentity'],
+            'secure': secure,
           });
-          ready = 'secureConnect';
-        } else {
-          created = net.connect({'port': port, 'host': host, 'lookup': lookup});
-          ready = 'connect';
+          ready = secure ? 'secureConnect' : 'connect';
         }
         created.allowHalfOpen = true;
         if (createConnection is! Function ||
@@ -1270,7 +1335,15 @@ class ClientRequest extends events.EventEmitter {
           await events.once(created, ready);
         }
         return created;
-      });
+      }, () => destroyed);
+      if (lease == null) return;
+      if (destroyed) {
+        // Node: a request destroyed while it waited for a socket sends
+        // nothing on the one it gets.
+        if (!lease.reused) lease.socket.destroy();
+        lease.release();
+        return;
+      }
       _lease = lease;
       reusedSocket = lease.reused;
       socket = lease.socket;
@@ -1838,6 +1911,9 @@ Future<void> _readMessageBody(
       if (bytes == null) break;
       _bodyChunk(parser, message, Uint8List.fromList(bytes));
     }
+    // Only an end, not a socket that failed, completes such a body.
+    final failed = reader.socket.errored;
+    if (failed != null) throw failed;
   }
   _messageComplete(parser, message);
 }

@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime src/proxy-main.ts @ 18a8172.
+// Ported from sandbox-runtime src/proxy-main.ts @ 49abe53.
 // Standalone entry for the proxy-only mode: `srt-proxy <flags>`.
 import 'proxy_cli.dart' show runProxyCli;
 

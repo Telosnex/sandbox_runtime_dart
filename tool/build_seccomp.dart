@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime vendor/seccomp/build.ts @ 18a8172.
+// Ported from sandbox-runtime vendor/seccomp/build.ts @ 49abe53.
 
 import 'dart:io';
 import 'dart:typed_data';
