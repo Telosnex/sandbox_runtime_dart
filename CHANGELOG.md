@@ -1,4 +1,4 @@
-## Unreleased
+## 1.1.0
 
 Based on upstream v0.0.84 (`49abe53`).
 
