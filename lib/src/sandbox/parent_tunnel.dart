@@ -66,6 +66,9 @@ ParentTunnelError asParentTunnelError(Object err) {
 /** Dart: how long the TLS socket over the carrier must read nothing before a tunnel error ends it. */
 const _SETTLE_MS = 10;
 
+/** Dart: a carrier write this recent means that an upload is under way. */
+const _UPLOADING_MS = 50;
+
 /** How long a host may take over its TLS handshake once its tunnel is open. */
 const _HANDSHAKE_TIMEOUT_MS = 30000;
 
@@ -103,12 +106,19 @@ class ParentTunnelAgent extends https.Agent {
     );
     void whenOpen(void Function(net.NodeSocket tunnel) use) =>
         unawaited(opening.then(use, onError: (Object _) {}));
+    // Dart: when the TLS layer last gave the carrier bytes (see 'end' below).
+    final sinceWrite = Stopwatch();
     // Write errors are left to the tunnel's 'error' listener below.
     final carrier = stream.Duplex(
       read: ([Object? _]) => whenOpen((tunnel) => tunnel.resume()),
-      write: (Object chunk, String _, Function done) => whenOpen(
-        (tunnel) => tunnel.write(chunk, null, ([Object? _]) => done()),
-      ),
+      write: (Object chunk, String _, Function done) {
+        sinceWrite
+          ..reset()
+          ..start();
+        whenOpen(
+          (tunnel) => tunnel.write(chunk, null, ([Object? _]) => done()),
+        );
+      },
       finalCallback: (Function done) =>
           whenOpen((tunnel) => tunnel.end(null, null, () => done())),
     );
@@ -158,11 +168,15 @@ class ParentTunnelAgent extends https.Agent {
         });
         // A parent that has stopped reading the upload would hold off 'close'.
         // This is an error, so that an answer it cut short does not look whole.
-        // Dart: the carrier counts too. It holds what the TLS layer has
-        // written and the tunnel has not taken yet, and an upload that flows
-        // into the kernel's buffers can leave the tunnel's own queue empty.
+        // Dart: an upload is under way also when the carrier holds bytes, or
+        // took some just now. Kernel buffers (large on Linux) can take what
+        // the parent no longer reads, so the tunnel's own queue can be empty.
         tunnel.once('end', () {
-          if (tunnel.writableLength + carrier.writableLength > 0) {
+          final uploading =
+              carrier.writableLength > 0 ||
+              (sinceWrite.isRunning &&
+                  sinceWrite.elapsedMilliseconds < _UPLOADING_MS);
+          if (tunnel.writableLength > 0 || uploading) {
             tunnel.destroy(NodeError('closed mid-request', code: 'ECONNRESET'));
           }
         });
