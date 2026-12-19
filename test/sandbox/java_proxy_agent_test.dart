@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime test/sandbox/java-proxy-agent.test.ts @ 18a8172.
+// Ported from sandbox-runtime test/sandbox/java-proxy-agent.test.ts @ 49abe53.
 // ignore_for_file: non_constant_identifier_names
 import 'dart:async';
 import 'dart:convert';

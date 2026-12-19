@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime src/sandbox/parent-proxy.ts @ 18a8172.
+// Ported from sandbox-runtime src/sandbox/parent-proxy.ts @ 49abe53.
 // ignore_for_file: slash_for_doc_comments, library_private_types_in_public_api, dangling_library_doc_comments, constant_identifier_names, non_constant_identifier_names
 
 import 'dart:async';
@@ -247,6 +247,14 @@ class ConnectTunnelOptions {
   final int? timeoutMs;
 }
 
+/** The proxy answered a CONNECT with something other than a 2xx. */
+class ConnectRefusedError extends NodeException {
+  ConnectRefusedError(this.statusLine)
+    : super('Proxy refused CONNECT: $statusLine');
+
+  final String statusLine;
+}
+
 /**
  * Generic CONNECT-tunnel: dial a proxy transport (unix/tcp/tls), send
  * `CONNECT host:port`, wait for a 2xx, and resolve with the tunnelled socket.
@@ -325,9 +333,7 @@ Future<net.NodeSocket> openConnectTunnel(ConnectTunnelOptions opts) {
 
       final statusLine = buf.substring(0, buf.indexOf('\r\n'));
       if (!RegExp(r'^HTTP\/1\.[01] 2\d\d(?:\s|$)').hasMatch(statusLine)) {
-        return fail(
-          NodeException('Proxy refused CONNECT: ${statusLine.trim()}'),
-        );
+        return fail(ConnectRefusedError(statusLine.trim()));
       }
 
       // Re-emit any bytes that arrived after the header terminator.

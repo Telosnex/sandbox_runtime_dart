@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime test/sandbox/default-allow.test.ts @ 18a8172.
+// Ported from sandbox-runtime test/sandbox/default-allow.test.ts @ 49abe53.
 import 'dart:convert' show jsonEncode;
 
 import 'package:sandbox_runtime/src/node/child_process.dart' show spawnSync;

@@ -44,7 +44,9 @@ SecureContext createSecureContext({
   return context;
 }
 
-/// Explicit Node-compatible Mozilla roots for outbound TLS.
+/// Explicit Node-compatible Mozilla roots for outbound TLS, and the
+/// certificates in `NODE_EXTRA_CA_CERTS`, as Node adds them to its default
+/// roots.
 SecurityContext trustedRootContext() {
   final context = SecurityContext(withTrustedRoots: false);
   for (final certificate in rootCertificates) {
@@ -52,8 +54,38 @@ SecurityContext trustedRootContext() {
       Uint8List.fromList(utf8.encode(certificate)),
     );
   }
+  for (final certificate in _extraCaCerts) {
+    context.setTrustedCertificatesBytes(certificate);
+  }
   return context;
 }
+
+/// The certificates of `NODE_EXTRA_CA_CERTS`, read once, as Node reads them
+/// at start-up. A file that cannot be read or parsed is ignored with Node's
+/// warning on stderr.
+final List<Uint8List> _extraCaCerts = () {
+  final path = Platform.environment['NODE_EXTRA_CA_CERTS'];
+  if (path == null || path.isEmpty) return const <Uint8List>[];
+  try {
+    final text = File(path).readAsStringSync(encoding: latin1);
+    final pems = RegExp(
+      r'-----BEGIN CERTIFICATE-----[^-]+-----END CERTIFICATE-----',
+    ).allMatches(text).map((m) => Uint8List.fromList(latin1.encode(m[0]!)));
+    final certificates = List<Uint8List>.unmodifiable(pems);
+    // Each one must load; a bad one is reported as the file's failure.
+    for (final certificate in certificates) {
+      SecurityContext(
+        withTrustedRoots: false,
+      ).setTrustedCertificatesBytes(certificate);
+    }
+    return certificates;
+  } on Object catch (error) {
+    stderr.writeln(
+      'Warning: Ignoring extra certs from `$path`, load failed: $error',
+    );
+    return const <Uint8List>[];
+  }
+}();
 
 /// Node `tls.TLSSocket`: returned by [connect], or made over a connected
 /// socket with `TLSSocket(socket, {'isServer': true, ...})`.
@@ -612,11 +644,10 @@ NodeTlsIdentityError? checkServerIdentity(
   }
 }
 
-final class NodeTlsIdentityError implements Exception {
-  NodeTlsIdentityError(this.hostname, this.message);
+final class NodeTlsIdentityError extends NodeError {
+  NodeTlsIdentityError(this.hostname, String message)
+    : super(message, code: 'ERR_TLS_CERT_ALTNAME_INVALID');
   final String hostname;
-  final String message;
-  final String code = 'ERR_TLS_CERT_ALTNAME_INVALID';
   @override
   String toString() => 'NodeTlsIdentityError: $message';
 }
@@ -824,18 +855,26 @@ Future<Socket> _bridgeDuplex(stream.Duplex duplex) async {
       },
     );
   });
+  // Node's JSStreamSocket resumes the stream to read it, so TLS runs over a
+  // socket that was left paused, such as one a CONNECT handshake handed on.
+  duplex.resume();
   duplex.on('end', () {
     inflight.then((_) => far.close());
   });
   duplex.on('error', (Object? _) => far.destroy());
   // A graceful close: destroying `far` would reset the loopback connection
   // and cost the TLS layer the bytes (the last reply) it has not read yet.
+  late final StreamSubscription<Uint8List> farSub;
   duplex.on('close', () {
     inflight
         .then((_) => far.close())
         .then<void>((_) {}, onError: (Object _) => far.destroy());
+    // Nothing takes what the TLS layer still writes. Dropped, it does not
+    // hold that layer's writes, and so its close, for good.
+    farSub
+      ..onData((_) {})
+      ..resume();
   });
-  late final StreamSubscription<Uint8List> farSub;
   farSub = far.listen(
     (data) {
       // Backpressure: stop reading the loopback until the duplex drains.

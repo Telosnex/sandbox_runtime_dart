@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime src/sandbox/sandbox-schemas.ts @ 18a8172.
+// Ported from sandbox-runtime src/sandbox/sandbox-schemas.ts @ 49abe53.
 // ignore_for_file: slash_for_doc_comments, doc_directive_unknown
 
 import 'dart:async';

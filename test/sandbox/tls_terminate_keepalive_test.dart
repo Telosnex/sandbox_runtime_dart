@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime test/sandbox/tls-terminate-keepalive.test.ts @ 18a8172.
+// Ported from sandbox-runtime test/sandbox/tls-terminate-keepalive.test.ts @ 49abe53.
 // ignore_for_file: slash_for_doc_comments, prefer_function_declarations_over_variables
 library;
 
@@ -34,6 +34,8 @@ import 'package:sandbox_runtime/src/sandbox/credential_aws_pairs.dart'
     show PlanSigv4;
 import 'package:sandbox_runtime/src/sandbox/emitted_connection.dart'
     show ByteBudget;
+import 'package:sandbox_runtime/src/sandbox/parent_tunnel.dart'
+    show ParentTunnel;
 import 'package:sandbox_runtime/src/sandbox/parent_proxy.dart'
     show DirectLookup, ResolvedParentProxy;
 import 'package:sandbox_runtime/src/sandbox/request_filter.dart';
@@ -174,6 +176,8 @@ class _HttpProxyServerOptions implements HttpProxyServerOptions {
   int? get maxSigv4ResignBodyBytes => null;
   @override
   ResolvedParentProxy? get parentProxy => null;
+  @override
+  ParentTunnel? get parentTunnel => null;
   @override
   String? get proxyAuthToken => null;
   @override

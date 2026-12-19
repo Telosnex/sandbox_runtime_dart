@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime src/sandbox/request-filter.ts @ 18a8172.
+// Ported from sandbox-runtime src/sandbox/request-filter.ts @ 49abe53.
 // ignore_for_file: constant_identifier_names, dangling_library_doc_comments
 // ignore_for_file: non_constant_identifier_names, slash_for_doc_comments
 // ignore_for_file: unintended_html_in_doc_comment
@@ -27,6 +27,7 @@ import '../node/net.dart' show isIP;
 import '../node/stream.dart' as stream;
 import '../node/url.dart' show URL;
 import '../utils/debug.dart' show logForDebugging;
+import 'parent_tunnel.dart' show ParentTunnelError;
 import 'resolved_address_guard.dart' show isResolvedAddressDenied;
 import 'sandbox_violation_store.dart' show sanitizeDenialReason;
 
@@ -1083,8 +1084,8 @@ void respondDenied(
 
 /**
  * Answer a failed upstream leg: a resolved-address refusal is a policy
- * denial (403 with the reason); anything else is a 502, or a bare destroy
- * once headers are out.
+ * denial (403 with the reason), and so is a parent proxy's; anything else is
+ * a 502, or a bare destroy once headers are out.
  */
 void respondUpstreamError(
   http.ServerResponse res,
@@ -1098,6 +1099,19 @@ void respondUpstreamError(
       denyHeader != null
           ? (name: denyHeader, value: 'address_not_allowed')
           : null,
+    );
+  } else if (err is ParentTunnelError) {
+    final refusal = err.unlisted ? 'host_not_allowed' : 'parent_refused';
+    final value = err.refused ? refusal : 'parent_unavailable';
+    // Some clients, such as npm, show the status line and not the body.
+    if (!res.headersSent) {
+      res.statusMessage = err.message.replaceAll(RegExp(r'[^ -~]'), '?');
+    }
+    respondDenied(
+      res,
+      err.message,
+      denyHeader != null ? (name: denyHeader, value: value) : null,
+      err.refused ? 403 : 502,
     );
   } else if (!res.headersSent) {
     res.writeHead(502, {'Content-Type': 'text/plain'});

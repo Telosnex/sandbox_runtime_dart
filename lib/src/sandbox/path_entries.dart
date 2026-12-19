@@ -13,7 +13,7 @@
  * entry more than once, and the disk may change in between.
  */
 
-// Ported from sandbox-runtime src/sandbox/path-entries.ts @ 18a8172.
+// Ported from sandbox-runtime src/sandbox/path-entries.ts @ 49abe53.
 // ignore_for_file: slash_for_doc_comments, dangling_library_doc_comments
 // ignore_for_file: constant_identifier_names
 

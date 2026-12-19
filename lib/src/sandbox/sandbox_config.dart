@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime src/sandbox/sandbox-config.ts @ 18a8172.
+// Ported from sandbox-runtime src/sandbox/sandbox-config.ts @ 49abe53.
 // ignore_for_file: constant_identifier_names, dangling_library_doc_comments
 // ignore_for_file: slash_for_doc_comments, curly_braces_in_flow_control_structures
 // ignore_for_file: prefer_interpolation_to_compose_strings, non_constant_identifier_names

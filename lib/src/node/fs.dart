@@ -38,6 +38,7 @@ class _Constants {
       Platform.isMacOS ? 0x100000 : (_linuxGeneric ? 0x4000 : 0x10000);
   int get O_NOFOLLOW =>
       Platform.isMacOS ? 0x100 : (_linuxGeneric ? 0x8000 : 0x20000);
+  int get O_NONBLOCK => Platform.isMacOS ? 0x4 : 0x800;
   int get O_CLOEXEC => Platform.isMacOS ? 0x1000000 : 0x80000;
   int get F_OK => 0;
   int get X_OK => 1;

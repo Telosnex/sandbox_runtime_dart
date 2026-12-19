@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime src/sandbox/tls-terminate-proxy.ts @ 18a8172.
+// Ported from sandbox-runtime src/sandbox/tls-terminate-proxy.ts @ 49abe53.
 // ignore_for_file: no_leading_underscores_for_local_identifiers, curly_braces_in_flow_control_structures, prefer_null_aware_operators
 // ignore_for_file: slash_for_doc_comments, dangling_library_doc_comments
 // ignore_for_file: constant_identifier_names, doc_directive_unknown
@@ -43,6 +43,8 @@ import 'parent_proxy.dart'
         onUpstreamError,
         relayResponseHead,
         stripHopByHop;
+import 'parent_tunnel.dart'
+    show asParentTunnelError, ParentTunnel, ParentTunnelAgent;
 import 'aws_sigv4.dart' show sha256Hex;
 import 'credential_aws_pairs.dart';
 
@@ -336,6 +338,9 @@ class TerminateTarget {
   /// Upstream-leg name resolution, already bound for this target (see HttpProxyServerOptions.lookupFor).
   final net.LookupFunction? lookup;
 
+  /** Carries the upstream leg in place of a direct dial (see HttpProxyServerOptions.parentTunnel). */
+  final ParentTunnel? parentTunnel;
+
   /**
    * Called when filterRequest denies a parsed request, with the verified
    * method/URL and the decision reason. Carried on the target so the
@@ -389,6 +394,7 @@ class TerminateTarget {
     required this.port,
     this.upstreamCA,
     this.lookup,
+    this.parentTunnel,
     this.onFilterRequestDeny,
     this.stripResponseHeaders,
     this.requireHostMatch,
@@ -499,6 +505,7 @@ void terminateAndForward(
         port: target.port,
         upstreamCA: target.upstreamCA,
         lookup: target.lookup,
+        parentTunnel: target.parentTunnel,
         onFilterRequestDeny: target.onFilterRequestDeny,
         stripResponseHeaders: target.stripResponseHeaders,
         requireHostMatch: target.requireHostMatch,
@@ -1053,7 +1060,27 @@ class _UpstreamLegLiteral implements _UpstreamLeg {
 }
 
 _UpstreamLeg _createUpstreamLeg(TerminateTarget target) {
-  final agent = https.Agent(
+  // Dart: upstream builds one AgentOptions object for either agent.
+  https.Agent agentWith({
+    required bool keepAlive,
+    required int maxSockets,
+    required Function checkServerIdentity,
+    Object? ca,
+  }) => target.parentTunnel != null
+      ? ParentTunnelAgent(
+          target.parentTunnel!,
+          keepAlive: keepAlive,
+          maxSockets: maxSockets,
+          checkServerIdentity: checkServerIdentity,
+          ca: ca,
+        )
+      : https.Agent(
+          keepAlive: keepAlive,
+          maxSockets: maxSockets,
+          checkServerIdentity: checkServerIdentity,
+          ca: ca,
+        );
+  final agent = agentWith(
     keepAlive: true,
     maxSockets: 1,
     // We're a TLS-terminating proxy, not a trust boundary for the upstream
@@ -1074,7 +1101,8 @@ _UpstreamLeg _createUpstreamLeg(TerminateTarget target) {
         final probe = directRequestOptions(
           target.hostname,
           target.port,
-          target.lookup,
+          // A parent is given the name, so nothing is looked up or probed here.
+          target.parentTunnel != null ? null : target.lookup,
           true,
         );
         vetted = probe;
@@ -1481,7 +1509,11 @@ Future<void> _forwardUpstream(
       req.socket.destroy();
       return;
     }
-    respondUpstreamError(res, err, target.denyHeader);
+    respondUpstreamError(
+      res,
+      target.parentTunnel != null ? asParentTunnelError(err) : err,
+      target.denyHeader,
+    );
   }
 
   // Vet and pick the upstream address first (see createUpstreamLeg); the
@@ -1499,7 +1531,7 @@ Future<void> _forwardUpstream(
     return;
   }
 
-  // TODO(terminating-tls): honour parentProxy for the upstream leg.
+  // TODO(terminating-tls): honour the sandbox's parentProxy for the upstream leg.
   final upstream = https.request(
     {
       // `...direct`.

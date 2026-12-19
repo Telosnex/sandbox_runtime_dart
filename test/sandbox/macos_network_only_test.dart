@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime test/sandbox/macos-network-only.test.ts @ 18a8172.
+// Ported from sandbox-runtime test/sandbox/macos-network-only.test.ts @ 49abe53.
 // ignore_for_file: constant_identifier_names
 import 'dart:convert' show jsonDecode, jsonEncode;
 import 'dart:io' as io;

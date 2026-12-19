@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime test/sandbox/macos-literal-deny-brackets.test.ts @ 18a8172.
+// Ported from sandbox-runtime test/sandbox/macos-literal-deny-brackets.test.ts @ 49abe53.
 // ignore_for_file: constant_identifier_names, unnecessary_import
 import 'dart:convert';
 import 'dart:io';

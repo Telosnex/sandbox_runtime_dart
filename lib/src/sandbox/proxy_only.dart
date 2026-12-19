@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime src/sandbox/proxy-only.ts @ 18a8172.
+// Ported from sandbox-runtime src/sandbox/proxy-only.ts @ 49abe53.
 // ignore_for_file: dangling_library_doc_comments, slash_for_doc_comments
 // ignore_for_file: constant_identifier_names
 
@@ -29,6 +29,7 @@ import 'http_proxy.dart'
 import 'mitm_ca.dart' show MitmCA, createMitmCA, disposeMitmCA;
 import 'parent_proxy.dart'
     show DirectLookup, ResolvedParentProxy, canonicalizeHost;
+import 'parent_tunnel.dart' show ParentTunnel;
 import 'request_filter.dart' show FilterRequestCallback, MutateForwardedHeaders;
 import 'resolved_address_guard.dart' show createResolvedAddressGuard;
 
@@ -106,6 +107,7 @@ class ProxyOnlyOptions {
     this.deniedResolvedAddresses,
     this.plaintextHeaderSet,
     this.credentialPlacements,
+    this.parentTunnel,
     this.upstreamCA,
     this.onClosed,
   });
@@ -132,6 +134,9 @@ class ProxyOnlyOptions {
 
   /** Where credential classes' values go (first match wins; default Bearer). */
   final List<CredentialPlacement>? credentialPlacements;
+
+  /** Send every allowed request through this proxy, which then resolves names and vets addresses. */
+  final ParentTunnel? parentTunnel;
 
   /** Upstream CA override for the terminated leg. Test seam. */
   final String? upstreamCA;
@@ -240,6 +245,7 @@ ProxyOnly startProxyOnly(ProxyOnlyOptions opts) {
       filterRequest: decider.filterRequest,
       stripResponseHeaders: opts.stripResponseHeaders,
       lookupFor: lookupFor,
+      parentTunnel: opts.parentTunnel,
       tlsTerminateUpstreamCA: opts.upstreamCA,
     ),
   );
@@ -394,6 +400,7 @@ class _HttpProxyServerOptions implements HttpProxyServerOptions {
     this.filterRequest,
     this.stripResponseHeaders,
     this.lookupFor,
+    this.parentTunnel,
     this.tlsTerminateUpstreamCA,
   }) : _filter = filter;
 
@@ -439,6 +446,8 @@ class _HttpProxyServerOptions implements HttpProxyServerOptions {
   final ResolvedParentProxy? parentProxy = null;
   @override
   final DirectLookup? lookupFor;
+  @override
+  final ParentTunnel? parentTunnel;
   @override
   final String? proxyAuthToken = null;
   @override
