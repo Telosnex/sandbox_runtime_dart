@@ -1,4 +1,4 @@
-## Unreleased
+## 1.1.1
 
 Based on upstream main after v0.0.84 (`47408b1`).
 
