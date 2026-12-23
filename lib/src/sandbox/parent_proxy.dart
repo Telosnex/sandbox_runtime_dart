@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime src/sandbox/parent-proxy.ts @ 49abe53.
+// Ported from sandbox-runtime src/sandbox/parent-proxy.ts @ 47408b1.
 // ignore_for_file: slash_for_doc_comments, library_private_types_in_public_api, dangling_library_doc_comments, constant_identifier_names, non_constant_identifier_names
 
 import 'dart:async';

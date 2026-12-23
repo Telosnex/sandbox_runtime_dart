@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime test/sandbox/proxy-deny-violations.test.ts @ 49abe53.
+// Ported from sandbox-runtime test/sandbox/proxy-deny-violations.test.ts @ 47408b1.
 // ignore_for_file: constant_identifier_names, no_leading_underscores_for_local_identifiers
 import 'dart:async';
 import 'dart:typed_data';

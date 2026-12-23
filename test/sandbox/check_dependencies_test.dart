@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime test/sandbox/check-dependencies.test.ts @ 49abe53.
+// Ported from sandbox-runtime test/sandbox/check-dependencies.test.ts @ 47408b1.
 import 'package:test/test.dart';
 
 import 'package:sandbox_runtime/src/node/process.dart' as process;

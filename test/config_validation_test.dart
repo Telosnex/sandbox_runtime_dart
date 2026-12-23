@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime test/config-validation.test.ts @ 49abe53.
+// Ported from sandbox-runtime test/config-validation.test.ts @ 47408b1.
 import 'dart:convert';
 
 import 'package:test/test.dart';

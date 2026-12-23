@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime src/sandbox/emitted-connection.ts @ 49abe53.
+// Ported from sandbox-runtime src/sandbox/emitted-connection.ts @ 47408b1.
 // ignore_for_file: curly_braces_in_flow_control_structures
 // ignore_for_file: slash_for_doc_comments, dangling_library_doc_comments
 

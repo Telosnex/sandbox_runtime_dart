@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime test/utils/ripgrep.test.ts @ 49abe53.
+// Ported from sandbox-runtime test/utils/ripgrep.test.ts @ 47408b1.
 
 import 'dart:io';
 

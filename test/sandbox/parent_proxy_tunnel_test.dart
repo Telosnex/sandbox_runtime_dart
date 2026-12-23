@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime test/sandbox/parent-proxy-tunnel.test.ts @ 49abe53.
+// Ported from sandbox-runtime test/sandbox/parent-proxy-tunnel.test.ts @ 47408b1.
 // ignore_for_file: slash_for_doc_comments, no_leading_underscores_for_local_identifiers
 import 'dart:async';
 import 'dart:convert';

@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime test/utils/which-node-test.mjs @ 49abe53.
+// Ported from sandbox-runtime test/utils/which-node-test.mjs @ 47408b1.
 // ignore_for_file: slash_for_doc_comments, avoid_print, dangling_library_doc_comments
 
 /**

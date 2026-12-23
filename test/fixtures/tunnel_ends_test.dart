@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime test/fixtures/tunnel-ends.mjs @ 49abe53.
+// Ported from sandbox-runtime test/fixtures/tunnel-ends.mjs @ 47408b1.
 // ignore_for_file: no_leading_underscores_for_local_identifiers
 // ignore_for_file: non_constant_identifier_names
 //

@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime src/sandbox/windows-sandbox-utils.ts @ 49abe53.
+// Ported from sandbox-runtime src/sandbox/windows-sandbox-utils.ts @ 47408b1.
 // ignore_for_file: doc_directive_unknown, dangling_library_doc_comments, prefer_adjacent_string_concatenation, overridden_fields
 // Windows is not supported by this port (PORT_WORKLOG.md); pure helpers are ported, the rest throws.
 // ignore_for_file: constant_identifier_names, non_constant_identifier_names, slash_for_doc_comments

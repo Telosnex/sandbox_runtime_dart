@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime test/sandbox/linux-ancestor-pin-errno.test.ts @ 49abe53.
+// Ported from sandbox-runtime test/sandbox/linux-ancestor-pin-errno.test.ts @ 47408b1.
 import 'dart:io';
 
 import 'package:path/path.dart' as p;

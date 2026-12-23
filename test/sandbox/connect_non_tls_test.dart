@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime test/sandbox/connect-non-tls.test.ts @ 49abe53.
+// Ported from sandbox-runtime test/sandbox/connect-non-tls.test.ts @ 47408b1.
 // ignore_for_file: slash_for_doc_comments, non_constant_identifier_names
 import 'dart:async';
 import 'dart:typed_data';

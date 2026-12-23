@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime src/utils/which.ts @ 49abe53.
+// Ported from sandbox-runtime src/utils/which.ts @ 47408b1.
 // ignore_for_file: slash_for_doc_comments
 
 import 'dart:convert';

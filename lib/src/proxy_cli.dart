@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime src/proxy-cli.ts @ 49abe53.
+// Ported from sandbox-runtime src/proxy-cli.ts @ 47408b1.
 // ignore_for_file: slash_for_doc_comments
 /**
  * `srt proxy` argument handling, shared by the `srt` CLI and the
@@ -18,10 +18,12 @@ import 'node/globals.dart';
 import 'node/net.dart' show NodeAddress, isIPv4, isIPv6;
 import 'node/process.dart' as process;
 import 'node/url.dart' show URL;
+import 'sandbox/decider_client.dart' show CredentialPlacementBasic;
 import 'sandbox/parent_proxy.dart' show stripBrackets;
 import 'sandbox/parent_tunnel.dart' show ParentTunnel, readToken;
 import 'sandbox/proxy_only.dart'
     show
+        DEFAULT_CREDENTIAL_PLACEMENTS,
         ProxyListen,
         ProxyListenFd,
         ProxyListenHostPort,
@@ -98,6 +100,10 @@ Future<void> runProxyCli(List<String> argv) async {
       .option(
         '--parent-proxy-token-file <path>',
         'read a bearer token for --parent-proxy from this regular file, for each connection',
+      )
+      .option(
+        '--basic-credential-class <name...>',
+        'send credentials of these classes as HTTP Basic: their value is the base64 of user:password',
       )
       .option('-d, --debug', 'enable debug logging')
       .option(
@@ -186,6 +192,13 @@ Future<void> runProxyCli(List<String> argv) async {
         stripResponseHeaders: (o['stripResponseHeader'] as List?)
             ?.cast<String>(),
         plaintextHeaderSet: o['plaintextHeaderSet'] == true,
+        credentialPlacements: [
+          for (final name
+              in (o['basicCredentialClass'] as List?)?.cast<String>() ??
+                  const <String>[])
+            CredentialPlacementBasic(credentialClass: name),
+          ...DEFAULT_CREDENTIAL_PLACEMENTS,
+        ],
         parentTunnel: _parseParentTunnel(
           o['parentProxy'] as String?,
           o['parentProxyTokenFile'] as String?,

@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime test/sandbox/parent-proxy.test.ts @ 49abe53.
+// Ported from sandbox-runtime test/sandbox/parent-proxy.test.ts @ 47408b1.
 
 import 'package:test/test.dart';
 

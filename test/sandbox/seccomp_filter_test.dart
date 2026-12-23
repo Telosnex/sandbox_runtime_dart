@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime test/sandbox/seccomp-filter.test.ts @ 49abe53.
+// Ported from sandbox-runtime test/sandbox/seccomp-filter.test.ts @ 47408b1.
 
 import 'package:sandbox_runtime/src/node/fs.dart' as fs;
 import 'package:sandbox_runtime/src/node/process.dart' as process;

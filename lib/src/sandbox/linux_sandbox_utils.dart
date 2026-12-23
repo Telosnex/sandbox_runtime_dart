@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime src/sandbox/linux-sandbox-utils.ts @ 49abe53.
+// Ported from sandbox-runtime src/sandbox/linux-sandbox-utils.ts @ 47408b1.
 // ignore_for_file: slash_for_doc_comments, constant_identifier_names
 // ignore_for_file: doc_directive_unknown, non_constant_identifier_names
 // ignore_for_file: curly_braces_in_flow_control_structures

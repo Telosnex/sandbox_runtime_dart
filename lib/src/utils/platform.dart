@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime src/utils/platform.ts @ 49abe53.
+// Ported from sandbox-runtime src/utils/platform.ts @ 47408b1.
 // ignore_for_file: dangling_library_doc_comments, slash_for_doc_comments
 
 /**

@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime test/cli-config-loading.test.ts @ 49abe53.
+// Ported from sandbox-runtime test/cli-config-loading.test.ts @ 47408b1.
 import 'dart:convert';
 import 'dart:io';
 

@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime test/proxy-cli.test.ts @ 49abe53.
+// Ported from sandbox-runtime test/proxy-cli.test.ts @ 47408b1.
 library;
 
 // ignore_for_file: no_leading_underscores_for_local_identifiers, constant_identifier_names, non_constant_identifier_names, slash_for_doc_comments, prefer_interpolation_to_compose_strings
@@ -9,11 +9,13 @@ import 'dart:typed_data';
 
 import 'package:sandbox_runtime/src/node/buffer.dart' show Buffer;
 import 'package:sandbox_runtime/src/node/child_process.dart';
+import 'package:sandbox_runtime/src/node/events.dart' show EventEmitter, once;
 import 'package:sandbox_runtime/src/node/fs.dart';
 import 'package:sandbox_runtime/src/node/globals.dart' as globals;
+import 'package:sandbox_runtime/src/node/http.dart' as http;
 import 'package:sandbox_runtime/src/node/net.dart' as net;
 import 'package:sandbox_runtime/src/node/process.dart' as process;
-import 'package:sandbox_runtime/src/node/stream.dart' show Writable;
+import 'package:sandbox_runtime/src/node/stream.dart' show Readable, Writable;
 import 'package:sandbox_runtime/src/node/tls.dart' as tls;
 import 'package:sandbox_runtime/src/sandbox/decider_client.dart'
     show encodeFrame;
@@ -21,6 +23,7 @@ import 'package:sandbox_runtime/src/sandbox/mitm_ca.dart';
 import 'package:test/test.dart';
 
 import 'helpers/emitted_connections.dart' show canServeEmittedConnections;
+import 'helpers/fake_decider.dart' show fakeDecider;
 
 // Dart: process.execPath is the Dart VM, and the entry is bin/srt_proxy.dart.
 final ENTRY = '${io.Directory.current.path}/bin/srt_proxy.dart';
@@ -237,6 +240,69 @@ Future<void> main() async {
         lifeline.end();
         expect(await p.exited, 0);
         expect(p.stderr(), contains('lifeline closed'));
+      },
+      timeout: const Timeout(Duration(milliseconds: 20000)),
+    );
+
+    test(
+      '--basic-credential-class sends those classes as HTTP Basic, and the others as before',
+      () async {
+        final seen = <Object?>[];
+        final upstream = http.createServer((
+          http.IncomingMessage req,
+          http.ServerResponse res,
+        ) {
+          seen.add(req.headers['authorization']);
+          res.end();
+        });
+        await once(
+          upstream.listen(0, '127.0.0.1') as EventEmitter,
+          'listening',
+        );
+        final host =
+            '127.0.0.1:${(upstream.address() as net.NodeAddress).port}';
+        final p = run([
+          '--listen',
+          '127.0.0.1:0',
+          '--decider-fd',
+          '3',
+          '--plaintext-header-set',
+          '--basic-credential-class',
+          'registry',
+          'mirror',
+        ]);
+        final credential = Buffer.from('me:pass word').toString('base64');
+        final decider = fakeDecider(
+          [host],
+          (frame) => {
+            'action': 'allow',
+            'cred': (frame['path']! as String).substring(1),
+            'credential': credential,
+          },
+        );
+        final streams = decider['streams']! as Map<String, Object>;
+        (streams['input']! as Readable)
+            .pipe(p.child.stdio[3]! as net.NodeSocket)
+            .pipe(streams['output']! as Writable);
+        try {
+          final port = await servingPort(p);
+          for (final cls in ['registry', 'mirror', 'api']) {
+            final c = net.connect(port, '127.0.0.1');
+            c.write(
+              'GET http://$host/$cls HTTP/1.1\r\nHost: $host\r\nAuthorization: Basic Z3Vlc3Q6\r\nConnection: close\r\n\r\n',
+            );
+            c.resume();
+            await once(c, 'close');
+          }
+          expect(seen, [
+            'Basic $credential',
+            'Basic $credential',
+            'Bearer $credential',
+          ]);
+        } finally {
+          p.child.kill();
+          upstream.close();
+        }
       },
       timeout: const Timeout(Duration(milliseconds: 20000)),
     );

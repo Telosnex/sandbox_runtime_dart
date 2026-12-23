@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime src/sandbox/credential-decode.ts @ 49abe53.
+// Ported from sandbox-runtime src/sandbox/credential-decode.ts @ 47408b1.
 // ignore_for_file: constant_identifier_names, dangling_library_doc_comments, slash_for_doc_comments
 
 import 'dart:convert';
