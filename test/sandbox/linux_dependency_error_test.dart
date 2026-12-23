@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime test/sandbox/linux-dependency-error.test.ts @ 49abe53.
+// Ported from sandbox-runtime test/sandbox/linux-dependency-error.test.ts @ 47408b1.
 // ignore_for_file: constant_identifier_names
 library;
 

@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime test/sandbox/names-with-a-backslash.test.ts @ 49abe53.
+// Ported from sandbox-runtime test/sandbox/names-with-a-backslash.test.ts @ 47408b1.
 // ignore_for_file: constant_identifier_names, non_constant_identifier_names, slash_for_doc_comments
 import 'dart:convert' show jsonEncode;
 

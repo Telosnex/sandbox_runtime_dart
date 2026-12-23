@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime test/sandbox/linux-nested-userns.test.ts @ 49abe53.
+// Ported from sandbox-runtime test/sandbox/linux-nested-userns.test.ts @ 47408b1.
 
 // ignore_for_file: prefer_function_declarations_over_variables, unnecessary_brace_in_string_interps, empty_statements, prefer_interpolation_to_compose_strings, curly_braces_in_flow_control_structures
 // ignore_for_file: constant_identifier_names, non_constant_identifier_names, slash_for_doc_comments, prefer_adjacent_string_concatenation

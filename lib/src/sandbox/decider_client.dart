@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime src/sandbox/decider-client.ts @ 49abe53.
+// Ported from sandbox-runtime src/sandbox/decider-client.ts @ 47408b1.
 // ignore_for_file: constant_identifier_names, dangling_library_doc_comments
 // ignore_for_file: non_constant_identifier_names, slash_for_doc_comments
 // ignore_for_file: unintended_html_in_doc_comment
@@ -350,7 +350,8 @@ class DeciderHello {
 /**
  * Where a credential class's value goes. The first rule whose class and
  * host (when given) match wins; with none, the value goes as
- * `Authorization: Bearer <value>`.
+ * `Authorization: Bearer <value>`. A basic rule with no `user` takes a value
+ * that is already the base64 of `user:password`.
  */
 sealed class CredentialPlacement {
   const CredentialPlacement({this.credentialClass, this.host});
@@ -369,11 +370,11 @@ class CredentialPlacementBasic extends CredentialPlacement {
   const CredentialPlacementBasic({
     super.credentialClass,
     super.host,
-    required this.user,
+    this.user,
   });
 
   final String scheme = 'basic';
-  final String user;
+  final String? user;
 }
 
 class DeciderOptions {
@@ -623,10 +624,10 @@ Decider _createDecider(DeciderOptions opts) {
         )
         .firstOrNull;
     if (rule is CredentialPlacementBasic) {
-      return (
-        'authorization',
-        'Basic ${Buffer.from('${rule.user}:$value').toString('base64')}',
-      );
+      final pair = rule.user == null
+          ? value
+          : Buffer.from('${rule.user}:$value').toString('base64');
+      return ('authorization', 'Basic $pair');
     }
     return ('authorization', 'Bearer $value');
   }

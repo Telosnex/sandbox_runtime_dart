@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime src/index.ts @ 49abe53.
+// Ported from sandbox-runtime src/index.ts @ 47408b1.
 // Library exports
 export 'sandbox/sandbox_manager.dart'
     show SandboxManager, SandboxInitializeConflictError;

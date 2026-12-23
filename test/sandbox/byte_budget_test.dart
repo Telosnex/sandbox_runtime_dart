@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime test/sandbox/byte-budget.test.ts @ 49abe53.
+// Ported from sandbox-runtime test/sandbox/byte-budget.test.ts @ 47408b1.
 import 'package:sandbox_runtime/src/sandbox/emitted_connection.dart'
     show adjustByteBudget, createByteBudget, gateSocketOnBufferedBody;
 import 'package:test/test.dart';

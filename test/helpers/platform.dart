@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime test/helpers/platform.ts @ 49abe53.
+// Ported from sandbox-runtime test/helpers/platform.ts @ 47408b1.
 
 import 'package:sandbox_runtime/src/utils/platform.dart';
 

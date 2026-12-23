@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime test/sandbox/execute-only-binary.test.ts @ 49abe53.
+// Ported from sandbox-runtime test/sandbox/execute-only-binary.test.ts @ 47408b1.
 // ignore_for_file: slash_for_doc_comments, prefer_adjacent_string_concatenation
 import 'dart:async';
 import 'dart:io' as io;

@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime test/sandbox/domain-pattern.test.ts @ 49abe53.
+// Ported from sandbox-runtime test/sandbox/domain-pattern.test.ts @ 47408b1.
 import 'package:sandbox_runtime/src/sandbox/domain_pattern.dart';
 import 'package:test/test.dart';
 

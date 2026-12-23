@@ -36,7 +36,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: anthropics/sandbox-runtime
-          ref: 49abe53d05cc28c6de5cf9d556aa397598608ffd
+          ref: 47408b1994099a3c42dbb849e95d225dbfabaf2b
           path: .upstream
           persist-credentials: false
       - uses: Telosnex/telosnex_ci_tools/actions/setup-flutter@87aa43207563577a487948df00ac33466705476e # v0.5.30

@@ -1,3 +1,11 @@
+## Unreleased
+
+Based on upstream main after v0.0.84 (`47408b1`).
+
+- `srt-proxy --basic-credential-class <name...>` (upstream #926). The proxy
+  sends credentials of these classes as `Authorization: Basic <value>`. The
+  value must be the base64 of `user:password`.
+
 ## 1.1.0
 
 Based on upstream v0.0.84 (`49abe53`).

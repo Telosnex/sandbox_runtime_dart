@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime test/utils/shell-quote.test.ts @ 49abe53.
+// Ported from sandbox-runtime test/utils/shell-quote.test.ts @ 47408b1.
 // ignore_for_file: slash_for_doc_comments
 // ignore_for_file: no_leading_underscores_for_local_identifiers
 // ignore_for_file: non_constant_identifier_names

@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime test/sandbox/credential-decode.test.ts @ 49abe53.
+// Ported from sandbox-runtime test/sandbox/credential-decode.test.ts @ 47408b1.
 // ignore_for_file: constant_identifier_names, non_constant_identifier_names, no_leading_underscores_for_local_identifiers, slash_for_doc_comments
 
 import 'dart:convert';

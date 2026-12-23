@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime test/helpers/bwrap-namespace.ts @ 49abe53.
+// Ported from sandbox-runtime test/helpers/bwrap-namespace.ts @ 47408b1.
 import 'dart:io';
 
 bool _probe(List<String> extraArgs) {

@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime test/docker-weak-sandbox.test.ts @ 49abe53.
+// Ported from sandbox-runtime test/docker-weak-sandbox.test.ts @ 47408b1.
 // ignore_for_file: constant_identifier_names, non_constant_identifier_names, prefer_adjacent_string_concatenation, dangling_library_doc_comments, slash_for_doc_comments, unintended_html_in_doc_comment
 /**
  * End-to-end: run srt as uid 0 inside a container with

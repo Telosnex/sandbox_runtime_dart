@@ -1,7 +1,17 @@
 # Port worklog
 
 Upstream: https://github.com/anthropics/sandbox-runtime, checked out at
-`~/dev/sandbox-runtime`. Port baseline: v0.0.84, commit `49abe53` (synced 2026-12-19 from `18a8172`).
+`~/dev/sandbox-runtime`. Port baseline: main after v0.0.84, commit `47408b1` (synced 2026-12-23 from v0.0.84, `49abe53`).
+
+## Sync to 47408b1 (2026-12-23)
+
+The port follows upstream `47408b1`, 1 commit after v0.0.84 (#926). Every
+header names `47408b1`.
+
+- `srt-proxy --basic-credential-class`, in `proxy-cli` and `decider-client`,
+  with its test. `CredentialPlacementBasic.user` is now nullable: with no
+  user, the value is already the base64 of `user:password`.
+- No shim changes and no new port gaps.
 
 ## Sync to 49abe53, v0.0.84 (2026-12-19)
 

@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime test/public-exports.test.ts @ 49abe53.
+// Ported from sandbox-runtime test/public-exports.test.ts @ 47408b1.
 // ignore_for_file: constant_identifier_names, slash_for_doc_comments
 
 import 'package:sandbox_runtime/sandbox_runtime.dart';

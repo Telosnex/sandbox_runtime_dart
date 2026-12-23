@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime test/sandbox/path-canonicalization.test.ts @ 49abe53.
+// Ported from sandbox-runtime test/sandbox/path-canonicalization.test.ts @ 47408b1.
 // ignore_for_file: non_constant_identifier_names
 import 'dart:convert';
 import 'dart:io';

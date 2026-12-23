@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime test/sandbox/tls-terminate-keepalive.test.ts @ 49abe53.
+// Ported from sandbox-runtime test/sandbox/tls-terminate-keepalive.test.ts @ 47408b1.
 // ignore_for_file: slash_for_doc_comments, prefer_function_declarations_over_variables
 library;
 

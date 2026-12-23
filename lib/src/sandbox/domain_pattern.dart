@@ -1,4 +1,4 @@
-// Ported from sandbox-runtime src/sandbox/domain-pattern.ts @ 49abe53.
+// Ported from sandbox-runtime src/sandbox/domain-pattern.ts @ 47408b1.
 // ignore_for_file: constant_identifier_names
 // ignore_for_file: dangling_library_doc_comments, slash_for_doc_comments
 // ignore_for_file: doc_directive_unknown
