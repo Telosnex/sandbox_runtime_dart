@@ -48,10 +48,10 @@ int main(int argc, char **argv) {
   fcntl(sfd, F_SETFD, FD_CLOEXEC);
   // Only descriptors 0..KEEP-1 (the stdio slots) reach the command, as in
   // Node: close whatever else the parent leaked, except the status pipe.
+  char *colon = strchr(argv[1], ':');
+  int keep = colon ? atoi(colon + 1) : 3;
+  if (keep < 3) keep = 3;
   {
-    char *colon = strchr(argv[1], ':');
-    int keep = colon ? atoi(colon + 1) : 3;
-    if (keep < 3) keep = 3;
     int ok = 1;
     if (sfd >= keep) {
       if (sfd > keep &&
@@ -133,6 +133,12 @@ int main(int argc, char **argv) {
   do {
     r = read(ep[0], &e, sizeof e);
   } while (r < 0 && errno == EINTR);
+  close(ep[0]);
+  // The parent relays status only. Holding the command's pipe ends here
+  // would mask stdout EOF or stdin EPIPE until the command exits.
+  for (int fd = 0; fd < keep; ++fd) {
+    if (fd != sfd) close(fd);
+  }
   if (r != (ssize_t)sizeof e) e = 0;
   int msg[2] = {e ? 0 : (int)pid, e};
   write_all(sfd, msg, sizeof msg);

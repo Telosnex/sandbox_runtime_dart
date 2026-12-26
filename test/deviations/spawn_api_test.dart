@@ -1,5 +1,6 @@
 // TELOSNEX DEVIATION: exercise the Dart-only process launcher and its fd,
 // stdio, exit status and process-group contract.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
@@ -97,6 +98,43 @@ void main() {
         expect(await stdout, input);
       },
     );
+
+    test('stdout ends when a running child closes it', () async {
+      final child = await spawnSafe([
+        '/bin/sh',
+        '-c',
+        'exec /bin/sleep 60 >&-',
+      ]);
+      addTearDown(() => child.kill(ProcessSignal.sigkill));
+      expect(await _text(child.stdout), isEmpty);
+      expect(await _live(child.pid), isTrue);
+    });
+
+    test('a write fails when a running child closed stdin', () async {
+      final child = await spawnSafe([
+        '/bin/sh',
+        '-c',
+        'exec <&-; echo closed; exec /bin/sleep 60',
+      ]);
+      addTearDown(() => child.kill(ProcessSignal.sigkill));
+      final line = await child.stdout
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())
+          .first
+          .timeout(_timeout);
+      expect(line, 'closed');
+      Future<void> write() async {
+        child.stdin.add([1]);
+        await child.stdin.flush();
+        await child.stdin.close();
+      }
+
+      await expectLater(
+        write().timeout(_timeout),
+        throwsA(isNot(isA<TimeoutException>())),
+      );
+      expect(await _live(child.pid), isTrue);
+    });
 
     test(
       'setsid makes the child a group leader and group kill ends its grandchild',
