@@ -1,3 +1,10 @@
+## 1.1.2
+
+- Linux: `srt-spawn` closes its copies of the command's stdio pipes after the
+  command starts. It held them until the command exited, so a command that
+  closed stdout did not cause EOF, and a write to a command that closed stdin
+  did not fail with `EPIPE`.
+
 ## 1.1.1
 
 Based on upstream main after v0.0.84 (`47408b1`).
